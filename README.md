@@ -19,7 +19,7 @@ This repository holds two separate things:
 
 ## What works
 
-Version 0.1.1 is not released yet. "Confirmed" means it was seen working on a real F98 Pro V2.
+The newest release is [0.1.1](https://github.com/Jacob7122/aula-f98-pro-v2-linux/releases/tag/v0.1.1). "Confirmed" means it was seen working on a real F98 Pro V2.
 
 | Feature | Status |
 | --- | --- |
@@ -83,7 +83,23 @@ The app itself is installed for your user only. To update, run `git pull` and `.
 
 Two optional extras: `ffmpeg` for video files, and `parec` and `pactl` (PulseAudio tools) for music lighting.
 
-There is no ready-made AppImage yet. `packaging/build-appimage.sh` builds one; it needs `curl`, `uv`, and `podman` or `docker`.
+### Or use the AppImage
+
+One file for 64-bit x86 Linux that needs no installation. Download `F98_Control-0.1.1-x86_64.AppImage` from the [releases page](https://github.com/Jacob7122/aula-f98-pro-v2-linux/releases), then make it executable and start it:
+
+```sh
+chmod +x F98_Control-0.1.1-x86_64.AppImage
+./F98_Control-0.1.1-x86_64.AppImage
+```
+
+It cannot open the keyboard until the permission rule is installed. Download `70-aula-f98pro-v2.rules` from the same page, run this next to it, then replug the keyboard:
+
+```sh
+sudo install -Dm644 70-aula-f98pro-v2.rules /etc/udev/rules.d/70-aula-f98pro-v2.rules
+sudo udevadm control --reload
+```
+
+The AppImage holds only the app, not F98 OS. It has been started on one computer so far (Arch-based). `packaging/build-appimage.sh` builds it; that needs `curl`, `uv`, and `podman` or `docker`.
 
 ### The permission rule
 

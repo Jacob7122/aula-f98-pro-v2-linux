@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.1.1 (2026-12-31)
+
+The first release, with a ready-made AppImage of the app.
 
 - Firmware: the flash tool accepts any firmware version of the first F98 Pro and the V2, and replaces it by 1.07 or 1.01. Done once on a real keyboard, a first F98 Pro with 1.25, and there is no way back. Other models, such as the V3, are still refused.
 - Firmware: F98 OS was written to a real first F98 Pro for the first time. The write was checked and the keyboard came back on USB as 1.07. Its keys work, but its knob and screen did not: AULA's 1.07 does not fit that keyboard's board, which came with 1.25.
@@ -13,7 +15,7 @@
 - Firmware: two new games in F98 OS, Breakout and a 3D maze to walk through, played with the knob. They work on one real first F98 Pro with firmware 1.20. On 1.07 they were tested only in the emulator. The ready-made file for the V2 does not have them yet.
 - If no F98 Pro is found, the app lists the names and USB IDs of the keyboards it sees.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (never released on its own)
 
 First version of F98 Control, for the AULA F98 Pro V2 on its USB cable. The [README](README.md#what-works) says what has been confirmed on a real keyboard.
 
