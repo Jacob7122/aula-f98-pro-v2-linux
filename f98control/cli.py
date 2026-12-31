@@ -183,7 +183,7 @@ def _status(args, store):
         print(f"{device.PRODUCT} at {paths.config} (settings) and {paths.screen} (screen)"
               + ("" if ok else "\nNo permission to use it. Install the udev rule, then replug the keyboard."))
     else:
-        print(f"No {device.PRODUCT} found on USB")
+        print(device.why_missing())
         if not args.ping:
             return 1
     if args.ping:

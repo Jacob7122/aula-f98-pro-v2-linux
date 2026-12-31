@@ -77,7 +77,7 @@ def diagnostics(session):
             ok = all(os.access(p, os.R_OK | os.W_OK) for p in (paths.config, paths.screen))
             lines.append(f"Keyboard: AULA-F98Pro V2 (0c45:800a) found, {'allowed' if ok else 'no permission'} to open")
         else:
-            lines.append("Keyboard: not found")
+            lines.append(f"Keyboard: not found. {device.why_missing()}")
     lines.append(f"Permission rule: {'installed' if Path('/etc/udev/rules.d', RULE_NAME).exists() else 'not installed'}")
     lines.append(f"State: {session.status}" + (f", {session.detail}" if session.detail else ""))
     lines.append(f"Sent before: {', '.join(sorted(session.known)) or 'nothing'}")
@@ -121,7 +121,8 @@ class PermissionDialog(QDialog):
             path = None
         where = "'" + str(path or RULE_NAME).replace("'", "'\\''") + "'"
         self.commands = (f"sudo install -Dm644 {where} /etc/udev/rules.d/{RULE_NAME}\n"
-                         "sudo udevadm control --reload\n")
+                         "sudo udevadm control --reload\n"
+                         "sudo udevadm trigger --action=add --subsystem-match=hidraw\n")
         v = QVBoxLayout(self)
         v.setContentsMargins(18, 16, 18, 16)
         v.setSpacing(10)

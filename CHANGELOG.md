@@ -22,6 +22,9 @@ First version of F98 Control, for the AULA F98 Pro V2 on its USB cable. The [REA
 - `os` commands for the USB link of the unfinished QMK port (tested in simulation only).
 - Installer for one user, udev rule, and an AppImage build script.
 
+- If no keyboard is found, the app says why: another F98 version, update mode, or nothing on USB.
+- The installer applies the permission rule without replugging.
+
 ### Safety
 
 - Screen uploads are limited to 141 frames, with no way around it.

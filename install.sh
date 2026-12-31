@@ -46,7 +46,8 @@ if ! cmp -s "$rule" "/etc/udev/rules.d/${rule##*/}"; then
     if ask "Install it?"; then
         sudo install -m644 "$rule" /etc/udev/rules.d/
         sudo udevadm control --reload
-        echo "Now unplug the keyboard and plug it back in."
+        sudo udevadm trigger --action=add --subsystem-match=hidraw
+        echo "If the app still says that it may not open the keyboard, unplug it and plug it back in."
     fi
 fi
 echo "Done. Start F98 Control from the menu. To remove it: packaging/uninstall.sh"

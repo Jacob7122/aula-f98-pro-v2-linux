@@ -83,6 +83,39 @@ def find(sysfs="/sys/class/hidraw", dev="/dev") -> Paths | None:
     return None
 
 
+ISSUES = "https://github.com/Jacob7122/aula-f98-pro-v2-linux/issues"
+
+
+def why_missing(sysfs="/sys/bus/usb/devices") -> DeviceError:
+    """Why find() found nothing, as far as the USB names tell. Nothing is opened."""
+    others, boot, right = [], False, False
+    for usb in sorted(Path(sysfs).glob("*")):
+        try:
+            usb_id = (usb / "idVendor").read_text().strip(), (usb / "idProduct").read_text().strip()
+            if usb_id == ("0c45", "7140"):
+                boot = True
+            if usb_id != ("0c45", "800a"):
+                continue
+            name = (usb / "product").read_text().rstrip("\n") if (usb / "product").exists() else ""
+        except OSError:
+            continue
+        if name == PRODUCT:
+            right = True
+        else:
+            others.append("".join(c for c in name if c.isprintable())[:40] or "no name")
+    if right:
+        return DeviceError("partial", f"The {PRODUCT} is plugged in, but Linux has not set up its settings interfaces. "
+                           "Unplug it, wait a few seconds and plug it in again, without a USB hub.")
+    if others:
+        return DeviceError("model", f'Found a keyboard that calls itself "{others[0]}". This app only supports the '
+                           f'"{PRODUCT}" so far, so it leaves this one alone. Please report the name at {ISSUES}')
+    if boot:
+        return DeviceError("boot", "A keyboard is waiting in its update mode (0c45:7140), probably after a firmware "
+                           "update that broke off. See firmware/INSTALL.md, \"If something goes wrong\".")
+    return DeviceError("none", f"No {PRODUCT} found. Connect it with the USB cable and set it to wired mode. "
+                       "The 2.4 GHz receiver and Bluetooth do not work with this app.")
+
+
 # ---------------------------------------------------------------- transport
 class Link:
     """Checks every packet, then hands it to the subclass. Packets here have 64 bytes, pages 4096."""
@@ -172,7 +205,7 @@ class HidrawLink(Link):
             raise DeviceError("none", "F98_FAKE is set, so the real keyboard is off limits.")
         self.paths = paths or find()
         if not self.paths:
-            raise DeviceError("none", f"No {PRODUCT} found. Connect it with the USB cable and set it to wired mode.")
+            raise why_missing()
         self.screen = None
         self.fd = _open(self.paths.config, self.paths.config_dev)
         self._inode = os.fstat(self.fd).st_ino

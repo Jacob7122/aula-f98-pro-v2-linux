@@ -31,6 +31,7 @@ BANNERS = {
     "busy": "Another program is using the keyboard. Close it, and this app connects by itself.",
     "unplugged": "The keyboard was unplugged. Your changes are kept. Plug it in again to go on.",
 }
+EXPLAINED = "model", "partial", "boot"   # the message of the driver says it all
 WELCOME = ("The keyboard cannot report its settings, so this app starts from defaults and remembers what it sends. "
            "Lighting, keys, macros and settings change only when you press Apply. Live effects, games, the clock and "
            "pictures go to the keyboard straight away.")
@@ -192,7 +193,8 @@ class Window(QMainWindow):
         self.redo.setEnabled(s.can_redo)
         self.revert.setEnabled(bool(changes))
         self.apply_b.setEnabled(bool(changes) and s.can_write)
-        text = "" if s.status == "ready" else BANNERS.get(s.status) or f"The keyboard does not answer. {s.detail}"
+        text = "" if s.status == "ready" else s.detail if s.status in EXPLAINED else (
+            BANNERS.get(s.status) or f"The keyboard does not answer. {s.detail}")
         welcome = not text and s.settings["welcome"]
         self.banner_text.setText(WELCOME if welcome else text)
         self.banner_ok.setVisible(welcome)

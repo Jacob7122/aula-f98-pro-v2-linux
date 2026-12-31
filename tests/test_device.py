@@ -420,6 +420,33 @@ class Sysfs(unittest.TestCase):
         (self.root / "class/hidraw9").mkdir()  # disappears while looking
 
 
+class Missing(unittest.TestCase):
+    """What the user is told when no keyboard was found"""
+    def why(self, *devices):
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, (vendor, product, name) in enumerate(devices):
+                d = Path(tmp) / f"1-{n}"
+                d.mkdir()
+                (d / "idVendor").write_text(vendor + "\n"), (d / "idProduct").write_text(product + "\n")
+                if name is not None:
+                    (d / "product").write_text(name + "\n")
+            (Path(tmp) / "usb1:1.0").mkdir()    # an interface has none of these files
+            return device.why_missing(tmp)
+
+    def test_reasons(self):
+        mouse = "046d", "c53f", "USB Receiver"
+        self.assertEqual(self.why().kind, "none")
+        self.assertEqual(self.why(mouse, ("258a", "010c", "Gaming Keyboard")).kind, "none")
+        for name in ("AULA-F98Pro", "AULA-F98Pro V3", "AULA-F98Pro V2 "):
+            e = self.why(mouse, ("0c45", "800a", name))
+            self.assertEqual(e.kind, "model")
+            self.assertIn(f'"{name}"', str(e))
+        self.assertIn("no name", str(self.why(("0c45", "800a", None))))
+        self.assertEqual(self.why(("0c45", "7140", None)).kind, "boot")
+        self.assertEqual(self.why(("0c45", "800a", "AULA-F98Pro V3"), ("0c45", "800a", "AULA-F98Pro V2")).kind, "partial")
+        self.assertNotIn("\x1b", str(self.why(("0c45", "800a", "\x1b[31mX" + "y" * 200))))
+
+
 class Hidraw(unittest.TestCase):
     """The Linux part, on ordinary files, with the ioctl replaced."""
     def setUp(self):

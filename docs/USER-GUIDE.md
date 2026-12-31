@@ -181,8 +181,10 @@ The bottom left corner shows the connection, and a banner explains any problem.
 | What you see | What to do |
 | --- | --- |
 | **Looking for the keyboard…** | Wait a moment. This is normal just after starting. |
-| **No keyboard found** | Use the USB cable and set the keyboard to wired mode. The 2.4 GHz receiver and Bluetooth do not work with this app. Other models are not accepted. |
-| **This app may not open it yet** | Press **Allow access…** and follow the two steps, or see [the permission rule](../README.md#the-permission-rule-once). Unplug the keyboard and plug it in again afterwards. |
+| **No keyboard found** | Use the USB cable and set the keyboard to wired mode. The 2.4 GHz receiver and Bluetooth do not work with this app. |
+| **Found a keyboard that calls itself…** | It is another model or version, such as the first F98 Pro or the V3. They share the USB ID but are not supported yet. Please open an issue with the name it shows. |
+| **…waiting in its update mode** | A firmware update broke off. See [firmware/INSTALL.md](../firmware/INSTALL.md#if-something-goes-wrong). |
+| **This app may not open it yet** | Press **Allow access…** and follow the two steps, or see [the permission rule](../README.md#the-permission-rule). Unplug the keyboard and plug it in again afterwards. |
 | **Another program is using the keyboard** | Close the other program. The app connects by itself. |
 | **The keyboard was unplugged** | Plug it in again. Your unsent changes are kept. |
 | **The keyboard does not answer** | Wait a few seconds. If it stays, unplug the keyboard and plug it in again. |
