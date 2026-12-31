@@ -1,5 +1,8 @@
+import ctypes
 import errno
+import fcntl
 import os
+import struct
 import tempfile
 import threading
 import unittest
@@ -403,13 +406,35 @@ class Sysfs(unittest.TestCase):
         self.assertEqual(self.find(), Paths("/fake/hidraw10", "/fake/hidraw9", "243:10", "243:9"))
 
     def test_first_f98_pro(self):
-        self.node(3, "1-1", 3, CONFIG_DESC, FIRST)      # its screen is not used, so it may be missing
+        self.node(3, "1-1", 3, CONFIG_DESC, FIRST)      # its screen may be missing: only pictures need it
         self.assertEqual(self.find(), Paths("/fake/hidraw3", "", "243:3", "", FIRST))
         self.node(2, "1-1b", 2, SCREEN_DESC, FIRST)
         self.node(4, "1-1b", 3, CONFIG_DESC, FIRST)
         self.node(8, "1-2", 2, SCREEN_DESC)
         self.node(9, "1-2", 3, CONFIG_DESC)
         self.assertEqual(self.find(), Paths("/fake/hidraw9", "/fake/hidraw8", "243:9", "243:8"))    # the V2 goes first
+
+    def usb(self, usb="1-1", product=FIRST, told=b"\x09\x02" + device.NO_INPUT, busnum="5\n", devnum="16\n"):
+        """A keyboard whose settings interface has no HID driver"""
+        self.node(5, usb, 2, SCREEN_DESC, product)
+        for name, value in (("descriptors", told), ("busnum", busnum), ("devnum", devnum), ("dev", "189:527\n")):
+            if value is not None:
+                (self.root / usb / name).write_bytes(value if isinstance(value, bytes) else value.encode())
+
+    def test_first_f98_pro_without_hidraw(self):
+        self.usb()
+        self.assertEqual(self.find(), Paths("/fake/bus/usb/005/016", "/fake/hidraw5", "189:527", "243:5", FIRST))
+        self.node(6, "1-1", 3, CONFIG_DESC, FIRST)
+        self.assertEqual(self.find(), Paths("/fake/hidraw6", "/fake/hidraw5", "243:6", "243:5", FIRST))
+
+    def test_usb_only_when_it_fits(self):
+        for change in (dict(told=b"\x09\x02"), dict(told=device.NO_INPUT[:-1]), dict(told=None), dict(busnum=None), dict(devnum=None),
+                       dict(devnum="x\n"), dict(product=device.PRODUCT)):
+            with self.subTest(change), tempfile.TemporaryDirectory() as tmp:
+                self.root = Path(tmp)
+                (self.root / "class").mkdir()
+                self.usb(**change)
+                self.assertIsNone(self.find())
 
     def test_others_ignored(self):
         self.assertIsNone(self.find())
@@ -430,7 +455,7 @@ class Sysfs(unittest.TestCase):
 
 
 class First(unittest.TestCase):
-    """The first F98 Pro: the same commands, but no Fn layer and no pictures"""
+    """The first F98 Pro: the same commands, but no Fn layer"""
     def test_limits(self):
         link = FakeLink()
         link.product = FIRST
@@ -445,10 +470,28 @@ class First(unittest.TestCase):
         before = dict(link.memory)
         with self.assertRaises(DeviceError):
             kb.set_layer("fn", {})
-        with self.assertRaises(DeviceError):
-            kb.upload_screen([bytes(core.SCREEN_W * core.SCREEN_H * 2)], [50])
         self.assertEqual(link.memory, before)
-        self.assertTrue(device.Keyboard(FakeLink()).screen_open and device.Keyboard(FakeLink()).fn_open)
+        self.assertTrue(device.Keyboard(FakeLink()).fn_open)
+
+    def test_pictures(self):
+        link = FakeLink()
+        link.product = FIRST
+        kb = device.Keyboard(link)
+        kb.upload_screen([FRAME] * 141, [50] * 141)
+        self.assertEqual(link.commands, [0x18, 0x72, 0x02])
+        self.assertEqual(link.packets[1][8:10], (2231).to_bytes(2, "little"))
+        sent = len(link.packets)
+        with self.assertRaises(ValueError):             # more would run over the menu's own graphics
+            kb.upload_screen([FRAME] * 142, [50] * 142)
+        self.assertEqual(len(link.packets), sent)
+
+    def test_screen_missing(self):
+        link = device.HidrawLink.__new__(device.HidrawLink)
+        link.paths, link.screen = Paths("/fake/hidraw3", "", "243:3", "", FIRST), None
+        with mock.patch.object(device, "_open") as opened, self.assertRaises(DeviceError) as e:
+            link.open_screen()
+        self.assertEqual(str(e.exception), device.NO_SCREEN)
+        opened.assert_not_called()
 
 
 class Missing(unittest.TestCase):
@@ -574,12 +617,112 @@ class Hidraw(unittest.TestCase):
             pass
 
     def test_not_found_and_fake_mode(self):
-        with mock.patch.object(device, "find", lambda: None), self.assertRaises(DeviceError) as e:
-            HidrawLink()
+        with tempfile.TemporaryDirectory() as empty, mock.patch.object(device, "find", lambda: None), \
+                mock.patch.object(device.why_missing, "__defaults__", (empty,)), self.assertRaises(DeviceError) as e:
+            HidrawLink()    # the empty folder: no keyboard that is really plugged in
         self.assertEqual(e.exception.kind, "none")
         with mock.patch.object(device, "fake_wanted", lambda: True):
             self.assertRaises(DeviceError, HidrawLink, self.paths)
             self.assertIsInstance(device.connect(), FakeKeyboard)
+
+
+class Usb(unittest.TestCase):
+    """The settings interface without a HID driver, on an ordinary file, with the ioctl replaced."""
+    CLAIM, RELEASE, CONTROL = 0x8004550F, 0x80045510, 0xC0185500
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name, "bus/usb/005/016")
+        self.file.parent.mkdir(parents=True)
+        self.file.touch()
+        self.fake, self.calls, self.errors, self.short = FakeLink(), [], {}, False
+        self.addCleanup(device.Keyboard._stuck.clear)
+        for target, name, new in ((device, "fake_wanted", lambda: False), (device, "find", mock.Mock(side_effect=AssertionError)),
+                                  (device.fcntl, "ioctl", self.ioctl)):
+            patch = mock.patch.object(target, name, new)
+            patch.start(), self.addCleanup(patch.stop)
+
+    def locked(self):
+        with open(self.file) as other:
+            try:
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+        return False
+
+    def ioctl(self, fd, request, buf):
+        self.assertTrue(os.path.samestat(os.fstat(fd), os.stat(self.file)))
+        self.assertTrue(self.locked(), "used without the lock")
+        name = {self.CLAIM: "claim", self.RELEASE: "release", self.CONTROL: "control"}[request]
+        if name != "control":
+            self.assertEqual(bytes(buf), struct.pack("I", 3))
+        else:
+            kind, req, value, index, size, timeout, where = struct.unpack("@BBHHHIP", buf)
+            self.assertEqual((value, index, size), (0x0300, 3, 64))
+            self.assertGreater(timeout, 0)
+            name = {(0x21, 9): "set", (0xA1, 1): "get"}[kind, req]
+        self.calls.append(name)
+        if name in self.errors:
+            raise OSError(self.errors[name], os.strerror(self.errors[name]))
+        if name == "set":
+            self.fake._set(b"\0" + ctypes.string_at(where, 64))
+        elif name == "get":
+            ctypes.memmove(where, bytes(self.fake._get()), 64)
+        return (63 if self.short else 64) if name in ("set", "get") else 0
+
+    def open(self):
+        link = HidrawLink(Paths(str(self.file), "", "0:0", "", FIRST))
+        self.addCleanup(link.close)
+        link.sleep = lambda s: None
+        return link
+
+    def test_commands(self):
+        link = self.open()
+        self.assertEqual(self.calls, [])        # opening alone claims nothing
+        device.Keyboard(link).set_lighting(Lighting(3))
+        self.assertEqual(self.fake.memory[0x13], core.encode_lighting(Lighting(3)))
+        self.assertEqual(self.fake.packets[0][:2], b"\x04\x18")      # no report number in front
+        self.assertEqual((self.calls[0], self.calls[-1]), ("claim", "release"))
+        self.assertEqual((self.calls.count("claim"), self.calls.count("release")), (1, 1))
+        self.assertEqual(set(self.calls[1:-1]), {"set", "get"})
+        self.assertFalse(self.locked())
+
+    def test_released_after_an_error(self):
+        link = self.open()
+        for errors in ({}, {"release": errno.ENODEV}):  # a failed release must not hide the first error
+            self.calls, self.errors = [], errors
+            with self.assertRaisesRegex(ValueError, "first"), link.exclusive():
+                raise ValueError("first")
+            self.assertEqual(self.calls, ["claim", "release"])
+            self.assertFalse(self.locked())
+
+    def test_claimed_by_another_program(self):
+        link = self.open()
+        self.errors = {"claim": errno.EBUSY}
+        with self.assertRaises(DeviceError) as e, link.exclusive():
+            self.fail("must not get here")
+        self.assertEqual((e.exception.kind, self.calls), ("busy", ["claim"]))
+        self.assertFalse(self.locked())
+        self.errors = {}
+        with link.exclusive():
+            pass
+
+    def test_unplugged(self):
+        link = self.open()
+        self.errors = dict.fromkeys(("claim", "release", "set", "get"), errno.ENODEV)
+        with self.assertRaises(DeviceError):
+            device.Keyboard(link).ping()
+        self.assertFalse(self.locked())
+
+    def test_short_transfers(self):
+        link = self.open()
+        self.short = True
+        with link.exclusive():
+            for call in (lambda: link._set(b"\0\4\x18" + bytes(62)), link._get):
+                with self.assertRaises(OSError) as e:
+                    call()
+                self.assertEqual(e.exception.errno, errno.EIO)
 
 
 if __name__ == "__main__":

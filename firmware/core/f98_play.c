@@ -2,15 +2,24 @@
 #include "f98_play.h"
 
 #include "f98_blocks.h"
+#include "f98_breakout.h"
+#include "f98_maze.h"
+#include "f98_mazeview.h"
 #include "f98_pong.h"
 #include "f98_ui.h"
 
 #define U F98_S
+#define WAIT_MS 60000 /* then a game that waits for the player is paused */
 
 static struct {
     union { /* only one game runs at a time */
         f98_blocks_t blocks;
         f98_pong_t pong;
+        f98_breakout_t breakout;
+        struct {
+            f98_maze_t maze;
+            f98_mazeview_t view;
+        } m;
     } g;
     uint32_t best;
     uint8_t game, mode;
@@ -31,14 +40,26 @@ static struct {
         uint8_t score[2], state;
         bool ball;
     } p;
+    struct {
+        int16_t ball_x, ball_y, pad;
+        uint16_t bricks[F98_BREAKOUT_ROWS];
+        uint32_t score;
+        uint8_t lives, level, state;
+    } k;
+    uint16_t seconds; /* shown in the maze */
+    uint16_t idle_ms; /* since the last input */
 } s;
 
 #define BL (&s.g.blocks)
 #define PO (&s.g.pong)
+#define BR (&s.g.breakout)
+#define MA (&s.g.m.maze)
 
 #ifdef F98_TEST
 f98_blocks_t *f98_play_blocks(void) { return BL; }
 f98_pong_t *f98_play_pong(void) { return PO; }
+f98_breakout_t *f98_play_breakout(void) { return BR; }
+f98_maze_t *f98_play_maze(void) { return MA; }
 #endif
 
 /* ---- Block game: layout ---------------------------------------------------- */
@@ -300,10 +321,10 @@ static void game_piece(int x, int y, int w, int h, int r, uint16_t c)
         f98_gfx_round(x + 1, y + 1, w - 2, h - 2, r - 1, f98_mix(c, 0xFFFF, 170));
 }
 
-static void paint_pong(void)
+/* Background, score line and frame of a field that is as wide as the screen. */
+static void paint_field(bool floor)
 {
     const f98_theme_t *t = f98_th;
-    f98_pong_t *g = PO;
     f98_ui_background();
     if (PANES) /* the court is the squared paper */
         f98_gfx_fill(0, 0, F98_W, HEAD - 1, t->panel);
@@ -317,9 +338,26 @@ static void paint_pong(void)
         f98_ui_conduit(F98_W - 5);
         f98_ui_conduit_across(HEAD - 5);
     }
-    f98_gfx_fill(0, F98_H - 1, F98_W, 1, t->border);
+    if (floor)
+        f98_gfx_fill(0, F98_H - 1, F98_W, 1, t->border);
     if (F98_SHELF)
         f98_ui_rule(HEAD - 1 - U);
+}
+
+/* Piece corners: rounded in the themes that round everything. */
+static int soft_r(void)
+{
+    return f98_th->frame == F98_FRAME_ROUND || f98_th->frame == F98_FRAME_GLOSS || F98_SHELF ? U : 0;
+}
+
+#define HEAD_EDGE (F98_BLADES ? 16 * U : 4 * U) /* text in the score line */
+#define HEAD_TEXT_Y ((HEAD - 1 - 7 * U) / 2)
+
+static void paint_pong(void)
+{
+    const f98_theme_t *t = f98_th;
+    f98_pong_t *g = PO;
+    paint_field(true);
     uint16_t net = f98_mix(t->panel, t->dim, 130);
     for (int y = HEAD + 2 * U; y < F98_H - 2 * U; y += 6 * U)
         f98_gfx_fill(F98_W / 2 - U / 2, y, U, 3 * U, net);
@@ -327,7 +365,7 @@ static void paint_pong(void)
     if (f98_gfx_visible(0, 0, F98_W, HEAD)) {
         char n[2] = {0, 0};
         uint8_t f = F98_FACE_ARCADE;
-        int y = (HEAD - 1 - 7 * U) / 2;
+        int y = HEAD_TEXT_Y;
         n[0] = (char)('0' + g->score[0]);
         f98_gfx_text(F98_W / 2 - 14 * U, y, n, f, t->accent2);
         n[0] = (char)('0' + g->score[1]);
@@ -335,12 +373,12 @@ static void paint_pong(void)
         f98_gfx_text(F98_W / 2 - 2 * U, y, "-", F98_FACE_SANS, t->dim);
         static const char *const names[4] = {"EASY", "NORMAL", "HARD", "KNOB"};
         const char *right = g->mode == F98_PONG_TWO ? "ARROWS" : "YOU";
-        int edge = F98_BLADES ? 16 * U : 4 * U;
+        int edge = HEAD_EDGE;
         f98_ui_label(edge, y + U, names[g->mode], F98_FACE_TINY, t->dim);
         f98_ui_label(F98_W - edge - f98_gfx_text_w(right, F98_FACE_TINY), y + U, right,
                      F98_FACE_TINY, t->dim);
     }
-    int r = t->frame == F98_FRAME_ROUND || t->frame == F98_FRAME_GLOSS || F98_SHELF ? U : 0;
+    int r = soft_r();
     game_piece(pad_x(0), pad_y(0), g->pad_w, g->pad_h, r, t->accent2);
     game_piece(pad_x(1), pad_y(1), g->pad_w, g->pad_h, r, t->accent);
     if (s.p.ball && g->state != F98_PONG_OVER)
@@ -374,11 +412,135 @@ static void track_pong(void)
     }
 }
 
+/* ---- Brick game ---------------------------------------------------------------- */
+
+/* "LEVEL 3" at the left of the score line. */
+static void paint_level(int level)
+{
+    char num[12];
+    int y = HEAD_TEXT_Y + U;
+    f98_ui_label(HEAD_EDGE, y, "LEVEL", F98_FACE_TINY, f98_th->dim);
+    f98_utoa((uint32_t)level, num);
+    f98_ui_label(HEAD_EDGE + f98_gfx_text_w("LEVEL ", F98_FACE_TINY), y, num, F98_FACE_TINY,
+                 f98_th->text);
+}
+
+#define HINT_Y (HEAD + FIELD_H * 5 / 8)
+
+static void paint_breakout(void)
+{
+    const f98_theme_t *t = f98_th;
+    f98_breakout_t *g = BR;
+    int r = soft_r();
+    paint_field(false);
+    if (f98_gfx_visible(0, 0, F98_W, HEAD)) {
+        char num[12];
+        paint_level(g->level);
+        f98_utoa(g->score, num);
+        f98_ui_text_center(0, F98_W, HEAD_TEXT_Y, num, F98_FACE_ARCADE, t->accent);
+        for (int i = 0; i < g->lives; i++)
+            f98_gfx_round(F98_W - HEAD_EDGE - (i + 1) * (BALL + U) + U, (HEAD - 1 - BALL) / 2, BALL, BALL,
+                          U, t->text);
+    }
+    for (int row = 0; row < F98_BREAKOUT_ROWS; row++) {
+        int y = HEAD + g->brick_y + row * g->brick_h;
+        if (!f98_gfx_visible(0, y, F98_W, g->brick_h))
+            continue;
+        uint16_t c = t->pieces[row], light = f98_mix(c, 0xFFFF, 100);
+        for (int col = 0; col < F98_BREAKOUT_COLS; col++) {
+            if (!(g->bricks[row] & (1u << col)))
+                continue;
+            int x = g->brick_x + col * g->brick_w;
+            f98_gfx_round(x, y, g->brick_w - 1, g->brick_h - 1, r, c);
+            f98_gfx_fill(x + r, y, g->brick_w - 1 - 2 * r, 1, light);
+        }
+    }
+    if (g->state == F98_BREAKOUT_SERVE)
+        f98_ui_text_center(0, F98_W, HINT_Y, "PUSH TO START", F98_FACE_TINY, t->dim);
+    game_piece(g->paddle >> 8, HEAD + g->pad_y, g->pad_w, g->pad_h, r, t->accent);
+    if (g->state != F98_BREAKOUT_OVER)
+        game_piece(g->x >> 8, HEAD + (g->y >> 8), g->ball, g->ball, U, t->text);
+}
+
+static void track_breakout(void)
+{
+    f98_breakout_t *g = BR;
+    int bx = g->x >> 8, by = HEAD + (g->y >> 8), pad = g->paddle >> 8, old = s.k.pad;
+    if (bx != s.k.ball_x || by != s.k.ball_y || g->state != s.k.state) {
+        f98_gfx_dirty(s.k.ball_x, s.k.ball_y, BALL, BALL);
+        f98_gfx_dirty(bx, by, BALL, BALL);
+        s.k.ball_x = (int16_t)bx;
+        s.k.ball_y = (int16_t)by;
+    }
+    if (pad != old) {
+        f98_gfx_dirty(pad < old ? pad : old, HEAD + g->pad_y, g->pad_w + (pad < old ? old - pad : pad - old),
+                      g->pad_h);
+        s.k.pad = (int16_t)pad;
+    }
+    for (int row = 0; row < F98_BREAKOUT_ROWS; row++) {
+        uint16_t gone = g->bricks[row] ^ s.k.bricks[row];
+        for (int col = 0; gone; col++, gone >>= 1)
+            if (gone & 1)
+                f98_gfx_dirty(g->brick_x + col * g->brick_w, HEAD + g->brick_y + row * g->brick_h,
+                              g->brick_w, g->brick_h);
+        s.k.bricks[row] = g->bricks[row];
+    }
+    if (g->score != s.k.score || g->lives != s.k.lives || g->level != s.k.level)
+        f98_gfx_dirty(0, 0, F98_W, HEAD);
+    if (g->state != s.k.state)
+        f98_gfx_dirty(0, HINT_Y, F98_W, 7 * U);
+    s.k.score = g->score;
+    s.k.lives = g->lives;
+    s.k.level = g->level;
+    s.k.state = g->state;
+}
+
+/* ---- Maze ------------------------------------------------------------------------ */
+
+#define VIEW_H (F98_H - HEAD)
+
+static void paint_maze(void)
+{
+    if (f98_gfx_visible(0, 0, F98_W, HEAD)) {
+        paint_field(false); /* the view covers the rest */
+        char time[16];
+        int n = f98_utoa(s.seconds / 60u, time);
+        time[n++] = ':';
+        time[n++] = (char)('0' + s.seconds % 60 / 10);
+        time[n++] = (char)('0' + s.seconds % 10);
+        time[n] = 0;
+        paint_level(s.mode + 1);
+        f98_ui_text_center(0, F98_W, HEAD_TEXT_Y, time, F98_FACE_ARCADE, f98_th->accent);
+    }
+    f98_mazeview_paint(&s.g.m.view, HEAD, VIEW_H);
+}
+
+static void track_maze(void)
+{
+    uint32_t seconds = MA->time_ms / 1000;
+    if (seconds > 5999)
+        seconds = 5999;
+    if (seconds != s.seconds) {
+        s.seconds = (uint16_t)seconds;
+        f98_gfx_dirty(0, 0, F98_W, HEAD);
+    }
+    /* The next picture has to wait until this one is on the screen. */
+    if (f98_mazeview_old(&s.g.m.view, MA) && !f98_gfx_is_dirty()) {
+        f98_mazeview_look(&s.g.m.view, MA);
+        f98_gfx_dirty(0, HEAD, F98_W, VIEW_H);
+    }
+}
+
 /* ---- Pause and result ----------------------------------------------------------- */
 
 static bool finished(void)
 {
-    return s.game == F98_PLAY_BLOCKS ? BL->state == F98_BLOCKS_OVER : PO->state == F98_PONG_OVER;
+    switch (s.game) {
+    case F98_PLAY_BLOCKS: return BL->state == F98_BLOCKS_OVER;
+    case F98_PLAY_PONG: return PO->state == F98_PONG_OVER;
+    case F98_PLAY_BREAKOUT: return BR->state == F98_BREAKOUT_OVER;
+    default: return MA->done;
+    }
 }
 
 static bool dialog(f98_dialog_t *d)
@@ -392,6 +554,11 @@ static bool dialog(f98_dialog_t *d)
         if (s.game == F98_PLAY_BLOCKS) {
             d->title = "Game over";
             d->line = s.record ? "New best!" : 0;
+        } else if (s.game == F98_PLAY_BREAKOUT) {
+            d->title = "Game over";
+        } else if (s.game == F98_PLAY_MAZE) {
+            d->title = "You got out!";
+            d->options[0] = "Next maze";
         } else {
             bool right = PO->score[1] > PO->score[0];
             if (PO->mode == F98_PONG_TWO)
@@ -414,7 +581,9 @@ static void release_keys(void)
     s.side = 0;
     if (s.game == F98_PLAY_BLOCKS)
         BL->soft = false;
-    else
+    else if (s.game == F98_PLAY_BREAKOUT)
+        BR->dir = 0;
+    else if (s.game == F98_PLAY_PONG)
         PO->dir[0] = PO->dir[1] = 0;
 }
 
@@ -437,10 +606,18 @@ void f98_play_start(f98_play_t game, uint8_t mode, uint32_t seed, uint32_t best)
     s.best = best;
     s.paused = s.record = false;
     s.choice = 0;
+    s.idle_ms = 0;
     if (game == F98_PLAY_BLOCKS) {
         f98_blocks_init(BL, seed);
         s.b.revision = 0;
         track_blocks();
+    } else if (game == F98_PLAY_BREAKOUT) {
+        f98_breakout_init(BR, F98_W, F98_H - HEAD, BALL, seed);
+        track_breakout();
+    } else if (game == F98_PLAY_MAZE) {
+        f98_maze_init(MA, mode, seed);
+        f98_mazeview_look(&s.g.m.view, MA);
+        s.seconds = 0;
     } else {
         f98_pong_init(PO, mode, F98_W, FIELD_H, BALL, seed);
         track_pong();
@@ -455,6 +632,7 @@ uint32_t f98_play_best(void)
 }
 
 bool f98_play_active(void) { return s.game != F98_PLAY_NONE && !s.paused && !finished(); }
+int f98_play_pairs(void) { return s.game == F98_PLAY_MAZE && f98_play_active() ? HEAD : 0; }
 
 static bool dialog_event(f98_input_t in)
 {
@@ -482,7 +660,12 @@ static bool dialog_event(f98_input_t in)
         if (!finished() && s.choice == 0) {
             s.paused = false;
         } else {
-            uint32_t seed = s.game == F98_PLAY_BLOCKS ? BL->rng : PO->rng;
+            uint32_t seed = s.game == F98_PLAY_BLOCKS     ? BL->rng
+                            : s.game == F98_PLAY_PONG     ? PO->rng
+                            : s.game == F98_PLAY_BREAKOUT ? BR->rng
+                                                          : MA->rng;
+            if (s.game == F98_PLAY_MAZE && finished() && s.mode < 98)
+                s.mode++;
             f98_play_start((f98_play_t)s.game, s.mode, seed ^ f98_hal_entropy(), f98_play_best());
         }
         f98_ui_dialog_dirty(&d);
@@ -547,15 +730,67 @@ static void pong_event(f98_input_t in, bool down)
     }
 }
 
+static void breakout_event(f98_input_t in, bool down)
+{
+    f98_breakout_t *g = BR;
+    int8_t way = in == F98_IN_LEFT ? -1 : 1;
+    switch (in) {
+    case F98_IN_KNOB_LEFT: f98_breakout_nudge(g, -1); break;
+    case F98_IN_KNOB_RIGHT: f98_breakout_nudge(g, 1); break;
+    case F98_IN_LEFT:
+    case F98_IN_RIGHT:
+        if (down)
+            g->dir = way;
+        else if (g->dir == way)
+            g->dir = 0;
+        break;
+    case F98_IN_UP:
+    case F98_IN_ENTER:
+    case F98_IN_SPACE:
+    case F98_IN_KNOB_PRESS:
+        if (down)
+            f98_breakout_launch(g);
+        break;
+    default: break;
+    }
+}
+
+static void maze_event(f98_input_t in, bool down)
+{
+    if (!down)
+        return;
+    switch (in) {
+    case F98_IN_LEFT:
+    case F98_IN_KNOB_LEFT: f98_maze_turn(MA, -1); break;
+    case F98_IN_RIGHT:
+    case F98_IN_KNOB_RIGHT: f98_maze_turn(MA, 1); break;
+    case F98_IN_DOWN: f98_maze_turn(MA, 2); break;
+    case F98_IN_UP:
+    case F98_IN_ENTER:
+    case F98_IN_SPACE:
+    case F98_IN_KNOB_PRESS: f98_maze_walk(MA); break;
+    default: break;
+    }
+}
+
+/* Does this key stop the running game? */
+static bool pauses(f98_input_t in)
+{
+    if (in == F98_IN_ESC)
+        return true;
+    if (in == F98_IN_KNOB_LONG)
+        return s.game != F98_PLAY_BLOCKS; /* there it drops the piece */
+    if (in != F98_IN_KNOB_PRESS && in != F98_IN_SPACE && in != F98_IN_ENTER)
+        return false;
+    return s.game == F98_PLAY_PONG || (s.game == F98_PLAY_BREAKOUT && BR->state == F98_BREAKOUT_PLAY);
+}
+
 bool f98_play_event(f98_input_t in, bool down)
 {
+    s.idle_ms = 0;
     if (s.paused || finished())
         return down ? dialog_event(in) : true;
-    /* In Blocks, holding the knob drops the piece. */
-    if (down && (in == F98_IN_ESC ||
-                 (s.game == F98_PLAY_PONG &&
-                  (in == F98_IN_KNOB_LONG || in == F98_IN_KNOB_PRESS || in == F98_IN_SPACE ||
-                   in == F98_IN_ENTER)))) {
+    if (down && pauses(in)) {
         open_dialog(true);
         return true;
     }
@@ -566,6 +801,11 @@ bool f98_play_event(f98_input_t in, bool down)
             s.record = BL->score > s.best;
             open_dialog(false);
         }
+    } else if (s.game == F98_PLAY_BREAKOUT) {
+        breakout_event(in, down);
+        track_breakout();
+    } else if (s.game == F98_PLAY_MAZE) {
+        maze_event(in, down);
     } else {
         pong_event(in, down);
     }
@@ -586,6 +826,12 @@ void f98_play_tick(uint16_t ms)
         }
         f98_blocks_tick(BL, ms);
         track_blocks();
+    } else if (s.game == F98_PLAY_BREAKOUT) {
+        f98_breakout_tick(BR, ms);
+        track_breakout();
+    } else if (s.game == F98_PLAY_MAZE) {
+        f98_maze_tick(MA, ms);
+        track_maze();
     } else {
         f98_pong_tick(PO, ms);
         track_pong();
@@ -594,6 +840,12 @@ void f98_play_tick(uint16_t ms)
         s.record = s.game == F98_PLAY_BLOCKS && BL->score > s.best;
         open_dialog(false);
     }
+    /* These two wait for the player for ever; a pause gives the keys back. */
+    if (s.game == F98_PLAY_MAZE || (s.game == F98_PLAY_BREAKOUT && BR->state == F98_BREAKOUT_SERVE)) {
+        s.idle_ms = (uint16_t)(s.idle_ms + ms);
+        if (s.idle_ms >= WAIT_MS && f98_play_active())
+            open_dialog(true);
+    }
 }
 
 void f98_play_paint(void)
@@ -601,6 +853,10 @@ void f98_play_paint(void)
     f98_dialog_t d;
     if (s.game == F98_PLAY_BLOCKS)
         paint_blocks();
+    else if (s.game == F98_PLAY_BREAKOUT)
+        paint_breakout();
+    else if (s.game == F98_PLAY_MAZE)
+        paint_maze();
     else
         paint_pong();
     if (dialog(&d))

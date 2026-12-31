@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import numpy as np
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -163,7 +164,7 @@ def test_patcher():
        at > 0 and all(refuses(f98patch.patch, STOCK, w) for w in wrong + [b"", elf[:900], b"MZ" + elf[2:]]))
     src = open(os.path.join(HERE, "..", "f98patch.py")).read()
     ok("patcher: imports nothing that could reach a device",
-       set(re.findall(r"^(?:import|from) (\S+)", src, re.M)) == {"argparse", "hashlib", "os", "struct", "sys", "tempfile"}
+       set(re.findall(r"^(?:import|from) (\S+)", src, re.M)) == {"argparse", "hashlib", "os", "struct", "sys", "tempfile", "typing"}
        and "/dev" not in src)
     p = os.path.join(OUT, "build", "exists.txt")
     open(p, "w").write("keep")
@@ -474,6 +475,9 @@ def limits(what, r):
        " ".join("%x" % i for i in sorted({i for x in r for i in x[6]} - set(HEAP))))
 
 
+GAME = ("Blocks", "Pong", "Breakout", "3D maze")
+
+
 def game_run(which, minutes, seed):
     b = opened(MAIN)
     go_menu(b)
@@ -491,7 +495,7 @@ def game_run(which, minutes, seed):
     go_line(b, GAMES, which)
     b.tap(KNOB)
     b.run(500)
-    if which:
+    if which == 1:
         go_line(b, PONG_MODE, 1)
         b.tap(KNOB)
         b.run(500)
@@ -502,30 +506,30 @@ def game_run(which, minutes, seed):
         x = rnd.random()
         if x < .75:
             b.turn(rnd.random() < .5, 5, 0)
-        elif not which:
+        elif which != 1:
             b.key(KNOB, True)
             typed.step(60)
             b.key(KNOB, False)
         typed.step(rnd.choice((60, 150, 400)))
         n += 1
-        if which and core(b, SCREEN) != PLAY:  # back into Pong, never into Blocks
+        if which and core(b, SCREEN) != PLAY:  # back into the same game
             others += 1
             if core(b, SCREEN) == GAMES:
-                go_line(b, GAMES, 1)
+                go_line(b, GAMES, which)
             b.tap(KNOB)
         if n % 20 == 0:
             if which and bytes(b.lcd) in looks:  # the game is over: once more
                 b.tap(KNOB)
             looks.add(bytes(b.lcd))
         if n == 60:
-            b.picture(os.path.join(PIC, "game-%s.png" % ("pong" if which else "blocks")))
+            b.picture(os.path.join(PIC, "game-%s.png" % GAME[which].lower().replace(" ", "-")))
     typing, count = typed.result()
     fine = started and typing and len(looks) > n // 40 and b.get("resets") == 0 and core(b, SCREEN) in (PLAY, GAMES, PONG_MODE)
     return which, fine, count, b.get("sp_low_patch"), b.get("sp_low_stock"), b.get("pass_max"), sorted(strays(b)), core(b, SCREEN), len(looks), n, typing, others
 
 
 def game(which, seed):
-    name = ("Blocks", "Pong")[which]
+    name = GAME[which]
     r = game_run(which, 4, seed)
     ok("f98os: %s for 4 minutes with typing, no key press lost or doubled" % name, r[1], "%d reports, %d different of %d pictures" % (r[2], r[8], r[9] // 20))
     limits(name, [r])
@@ -557,6 +561,40 @@ def test_blocks_c(): game(0, 3)
 def test_pong_a(): game(1, 1)
 def test_pong_b(): game(1, 2)
 def test_pong_c(): game(1, 3)
+def test_breakout_a(): game(2, 1)
+def test_breakout_b(): game(2, 2)
+def test_maze_a(): game(3, 1)
+def test_maze_b(): game(3, 2)
+
+
+def test_maze_speed():
+    """Turning round must look like a movement: count the pictures of the maze in a second."""
+    b = opened(MAIN)
+    go_menu(b)
+    go_line(b, MENU, 11)
+    b.tap(KNOB)
+    b.run(500)
+    go_line(b, GAMES, 3)
+    b.tap(KNOB)
+    b.run(1000)
+    rates = []
+    for _ in range(4):
+        for _ in range(2):
+            b.turn(True, 5, 0)
+        starts, before, at = [], np.frombuffer(b.lcd, "<u2").reshape(135, 240)[24:].copy(), 0
+        t = b.ms
+        while b.ms < t + 600:  # two quarter turns
+            b.run(1)
+            now = np.frombuffer(b.lcd, "<u2").reshape(135, 240)[24:].copy()
+            rows = np.nonzero((now != before).any(1))[0]
+            if len(rows):  # sent from top to bottom: further up again is the next picture
+                if not starts or rows[0] < at - 40:
+                    starts.append(b.ms)
+                before, at = now, rows[0]
+        rates.append((len(starts) - 1) * 1000 / (starts[-1] - starts[0]))
+        b.run(600)
+    b.picture(os.path.join(PIC, "maze-turned.png"))
+    ok("f98os: the maze turns with at least 8 pictures a second", min(rates) >= 8, " ".join("%.0f" % x for x in rates))
 
 
 def spin(b, pattern, ms):
@@ -915,7 +953,8 @@ def test_asleep():
         q = board("stock")
         everyday(q)
         deep, was, own = (RAM_END - x for x in (b.get("sp_low_stock"), q.get("sp_low_stock"), b.get("sp_patch_on_stock")))
-        spare = 32 if emu.is_first() else 0  # its own deepest call is a little shallower; 1024 bytes are there
+        # The stock firmware of the first keyboard goes less deep by itself, that of 1.20 least; 1024 bytes are there
+        spare = 32 if emu.is_first() else 40 if MODEL.word_sum == "4ACA" else 0
         ok("%s asleep: the stock stack gets no deeper" % name, deep <= was + spare and own < was, "%d of 1024 bytes, stock alone %d, ours at most %d" % (deep, was, own))
     # the stock firmware itself never uses the heap: fill it after start-up, and look later
     b = board("stock")
@@ -928,7 +967,7 @@ def test_asleep():
     ok("stock: never touches its heap after start-up", all(b.ram[i] == 0xA5 for i in HEAP))
     low = 0x20000000 + emu.place(0x2790)
     n = [i for i in range(0, 0x19400, 4) if low <= int.from_bytes(STOCK[i:i + 4], "little") < low + 0x200]
-    ok("stock: no address of the heap is in its code, except where the start code sets it up", n == ([0x7FAC, 0x117C4] if emu.is_first() else [0x131AC])  # 117C4 is two instructions, not an address
+    ok("stock: no address of the heap is in its code, except where the start code sets it up", n == ([0x7FAC, 0x117C4] if emu.is_first() else [0x131E8] if MODEL.word_sum == "4ACA" else [0x131AC])  # 117C4 is two instructions, not an address
       , " ".join("%x" % x for x in n))
 
 
@@ -1153,7 +1192,7 @@ if __name__ == "__main__":
     from emu import library
     library(OUT)
     jobs = sorted((n for n in globals() if n.startswith("test_") and (len(sys.argv) < 4 or n[5:] in sys.argv[3:])),
-                  key=lambda n: ("blocks" not in n and "pong" not in n and "themes" not in n, n))
+                  key=lambda n: ("blocks" not in n and "pong" not in n and "breakout" not in n and "maze" not in n and "themes" not in n, n))
     total = 0
     with multiprocessing.Pool() as pool:
         for name, text, bad in pool.imap_unordered(job, jobs):

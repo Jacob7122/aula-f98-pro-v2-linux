@@ -20,6 +20,10 @@ RULE = """\
 # The number in the file name must stay below 73, or uaccess has no effect.
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="800a", ATTRS{product}=="AULA-F98Pro V2|AULA-F98Pro", ENV{F98_CONTROL}="1"
 SUBSYSTEM=="hidraw", ENV{F98_CONTROL}=="1", ATTRS{bInterfaceNumber}=="02|03", TAG+="uaccess"
+# With firmware 1.07, which F98 OS is built on, the first F98 Pro has no hidraw file for its settings: Linux binds no driver
+# to that interface (03). They are only reachable through the file of the whole USB device, which also reaches the
+# interfaces that carry typing. So this is only for that name and version.
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0c45", ATTR{idProduct}=="800a", ATTR{product}=="AULA-F98Pro", ATTR{bcdDevice}=="0107", TAG+="uaccess"
 """
 FN_KEYS = [("Fn + Win", "Lock or unlock the Windows key"), ("Fn + left Alt", "Brightness"),
            ("Fn + Esc for 3 seconds", "Factory reset")]

@@ -41,6 +41,8 @@ on_own_stack:
     /* so that a file can be recognised */
 #ifdef STOCK_FIRST
     .ascii "F98OS patch v1 for AULA-F98Pro  "
+#elif defined(STOCK_FIRST_120)
+    .ascii "F98OS patch v1 for F98Pro 1.20  "
 #else
     .ascii "F98OS patch v1, not AULA code   "
 #endif

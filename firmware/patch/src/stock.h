@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The few places in the stock firmware (image 59DF of the V2; stock_first.h has those of the first F98 Pro) that the patch uses:
+/* The few places in the stock firmware (image 59DF of the V2; stock_first.h has those of the first F98 Pro, stock_first120.h those of its 1.20) that the patch uses:
  * addresses and what is there, found by reading. No stock code is in here. */
 #ifndef STOCK_H
 #define STOCK_H
@@ -19,7 +19,9 @@
 #define ST_SEEN ((volatile uint8_t *)0x2000138C)  /* scan before that */
 #define ST_WAIT ((volatile uint8_t *)0x20001368)  /* debounce counters */
 #define ST_KEYS ((volatile uint8_t *)0x2000139E)  /* debounced keys, 1 = down */
+#ifndef STOCK_FIRST_120
 #define ST_MENU B8(0x20000052)       /* 1 while the stock menu has the knob */
+#endif
 #define ST_PAGE B8(0x20000205)       /* screen page: 1 home, 12 own picture */
 #define ST_HOME B8(0x20000207)       /* 9 = the home page is the own picture */
 #define ST_DARK B8(0x2000020F)       /* screen light switched off in the menu */
@@ -45,13 +47,24 @@
 #define ST_KNOB_WAIT B8(0x2000005E)  /* ... and how often it still wants to see them */
 #define ST_MEDIA_UP B8(0x2000005F)   /* ms until the knob's volume key is released */
 
-/* Functions (bit 0 marks Thumb code) */
+/* Functions (bit 0 marks Thumb code) and the palette: all that differs in firmware 1.20 of the first F98 Pro */
+#ifdef STOCK_FIRST_120
+#include "stock_first120.h"
+#else
 #define st_window ((void (*)(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1))0xE2DF)
 #define st_draw_home ((void (*)(void))0xF395)
 #define st_draw_picture ((void (*)(void))0xF9B5)
 #define st_activity ((void (*)(void))0x437D)  /* puts off sleep */
-#define ST_AWAKE (*(volatile uint16_t *)0x20000114) /* set to 200 by every action on the cable */
 #define st_i2c_read ((void (*)(uint32_t dev, uint32_t reg, uint32_t n))0x130BB)
+#define ST_PALETTE ((const uint8_t *)0x13B02) /* r, g, b of colours 0-7 */
+#define st_light_bright ((void (*)(void))0xB001)
+#define st_light_effect ((void (*)(void))0xD945)
+#define st_light_speed ((void (*)(void))0xB10B)
+#define st_page_write ((void (*)(uint32_t page, const uint8_t *data, uint32_t offset, uint32_t n))0x1F39)
+#define st_erase ((void (*)(uint32_t page))0x12561)
+#define st_program ((uint32_t (*)(uint32_t at, uint32_t n, const uint8_t *data))0x125E3) /* 0 = good; whole 8 bytes */
+#endif
+#define ST_AWAKE (*(volatile uint16_t *)0x20000114) /* set to 200 by every action on the cable */
 
 /* Lights. Written in the main loop only, in the way of the stock routine 0x3B8A,
  * which carries out the USB command 13h. */
@@ -64,10 +77,6 @@
 #define ST_WAY B8(0x20000169)        /* direction, 0 or 1 */
 #define ST_LIGHT ((volatile uint8_t *)0x20001438) /* effect (80h picture), r, g, b, 3 unused, rainbow, brightness, speed, direction */
 #define ST_SLEEP B8(0x200000F6)      /* 0 never, 1, 5, 30 minutes; read again from flash ten times a second */
-#define ST_PALETTE ((const uint8_t *)0x13B02) /* r, g, b of colours 0-7 */
-#define st_light_bright ((void (*)(void))0xB001)
-#define st_light_effect ((void (*)(void))0xD945)
-#define st_light_speed ((void (*)(void))0xB10B)
 
 /* What the computer is doing, read only */
 #define ST_USB_STEP B8(0x200000BE)   /* not 0: between a command and its commit */
@@ -78,9 +87,6 @@
  * firmware, changes n bytes at `offset`, erases and writes it back; it is what every
  * Fn light key uses. It waits for the watchdog if the chip reports an error.
  * st_erase() and st_program() refuse addresses below 0x8000 and check nothing else. */
-#define st_page_write ((void (*)(uint32_t page, const uint8_t *data, uint32_t offset, uint32_t n))0x1F39)
-#define st_erase ((void (*)(uint32_t page))0x12561)
-#define st_program ((uint32_t (*)(uint32_t at, uint32_t n, const uint8_t *data))0x125E3) /* 0 = good; whole 8 bytes */
 #define ST_PAGE_STATE 0x8000u        /* saved by command F0h and the Fn keys, bytes 0-13h; colour for the start 20h-26h */
 #define ST_PAGE_OPTIONS 0x9000u      /* command 17h; byte 6 is the sleep time */
 #define ST_PAGE_LIGHT 0x9800u        /* command 13h */

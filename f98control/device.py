@@ -6,10 +6,12 @@ own graphics.
 """
 from __future__ import annotations
 
+import array
 import errno
 import fcntl
 import os
 import select
+import struct
 import threading
 import time
 from contextlib import contextmanager
@@ -28,9 +30,13 @@ LIVE_FPS = 16
 LIVE_BAD_FRAMES = 40         # one frame in 600 fails, and a write cut short elsewhere blocks frames for 2 s (32 of them)
 SETTLE_SECONDS = 2.2         # after a failed step it waits 2.0 s for the missing data and refuses everything else
 VID_PID, PRODUCT = "0003:00000C45:0000800A", "AULA-F98Pro V2"
-FIRST = "AULA-F98Pro"         # the first F98 Pro: same commands by the maker's software, never tried by us
+FIRST = "AULA-F98Pro"         # the first F98 Pro: the same commands, but its Fn layer is not proven
 MODELS = {PRODUCT: "F98 Pro V2", FIRST: "F98 Pro (first version)"}
 CONFIG_USAGE, SCREEN_USAGE = b"\x06\x13\xff\x09\x01", b"\x06\x68\xff\x09\x61"
+
+# Firmware 1.07 of the first F98 Pro gives the settings interface no IN endpoint. Linux then binds no HID driver to it,
+# so there is no hidraw file, and the same feature reports go through the USB device file. Interface, HID, endpoint:
+NO_INPUT = bytes.fromhex("090403000103000000" "092111010001221e00" "07050603400001")
 
 BEGIN, APPLY, FINISH, ERASE_MACROS = 0x18, 0x02, 0xF0, 0x19
 LIGHT, COLORS, LIVE, BASE, FN = 0x13, 0x23, 0x20, 0x11, 0x27
@@ -43,8 +49,7 @@ COMMANDS = {BEGIN: (0, 0, 0), APPLY: (0, 0, 0), FINISH: (0, 0, 0), ERASE_MACROS:
 REPLUG = "Unplug the keyboard cable, plug it back in once, then send the picture again."
 FN_BLOCKED = ("Changing Fn shortcuts is turned off, because it has not been tested on this keyboard and could erase the "
               "built-in ones for good.")
-SCREEN_BLOCKED = ("Sending pictures is turned off for the first F98 Pro, because nobody has tested it there and it could damage "
-                  "the graphics of the keyboard's own menu for good.")
+NO_SCREEN = "The keyboard's screen connection was not found. Unplug the keyboard cable, plug it back in, then try again."
 UNPLUGGED = (errno.ENODEV, errno.ENXIO, errno.EBADF, errno.ESHUTDOWN)
 
 
@@ -67,7 +72,7 @@ class Paths(NamedTuple):
 
 
 def find(sysfs="/sys/class/hidraw", dev="/dev") -> Paths | None:
-    """Looks in sysfs only; nothing is opened. A V2 goes before a first F98 Pro, whose screen is not used and may be missing ("")."""
+    """Looks in sysfs only; nothing is opened. A V2 goes before a first F98 Pro, whose screen interface may be missing ("")."""
     found, names = {}, {}
     for node in sorted(Path(sysfs).glob("hidraw*")):
         try:
@@ -81,6 +86,13 @@ def find(sysfs="/sys/class/hidraw", dev="/dev") -> Paths | None:
                 names[usb] = name
                 found.setdefault(usb, {})[usage] = f"{dev}/{node.name}", (node / "dev").read_text().strip()
         except OSError:
+            continue
+    for usb, nodes in found.items():
+        try:
+            if CONFIG_USAGE not in nodes and names[usb] == FIRST and NO_INPUT in (usb / "descriptors").read_bytes():
+                bus, number = (int((usb / name).read_text()) for name in ("busnum", "devnum"))
+                nodes[CONFIG_USAGE] = f"{dev}/bus/usb/{bus:03}/{number:03}", (usb / "dev").read_text().strip()
+        except (OSError, ValueError):
             continue
     for product in MODELS:
         for usb, nodes in found.items():
@@ -226,6 +238,10 @@ def _open(path, dev):
 
 class HidrawLink(Link):
     SFEATURE, GFEATURE = 0xC0414806, 0xC0414807  # HIDIOC[SG]FEATURE(65)
+    CTRL = "@BBHHHIP"  # struct usbdevfs_ctrltransfer
+    CONTROL = 3 << 30 | struct.calcsize(CTRL) << 16 | ord("U") << 8
+    CLAIM, RELEASE = 0x8004550F, 0x80045510  # USBDEVFS_CLAIMINTERFACE, USBDEVFS_RELEASEINTERFACE
+    INTERFACE = 3
 
     def __init__(self, paths: Paths | None = None):
         if fake_wanted():
@@ -235,6 +251,7 @@ class HidrawLink(Link):
             raise why_missing()
         self.product = self.paths.product
         self.screen = None
+        self.usb = "/bus/usb/" in self.paths.config
         self.fd = _open(self.paths.config, self.paths.config_dev)
         self._inode = os.fstat(self.fd).st_ino
 
@@ -262,21 +279,54 @@ class HidrawLink(Link):
                                       "Try again when it is done.") from None
                 time.sleep(.02)
         try:
-            yield
+            if not self.usb:
+                yield
+                return
+            number = struct.pack("I", self.INTERFACE)
+            try:
+                fcntl.ioctl(self.fd, self.CLAIM, number)
+            except OSError as e:
+                if e.errno != errno.EBUSY:
+                    raise
+                raise DeviceError("busy", "Another program is using the keyboard. Try again when it is done.") from None
+            try:
+                yield
+            finally:
+                try:
+                    fcntl.ioctl(self.fd, self.RELEASE, number)
+                except OSError:  # unplugged; must not hide the first error
+                    pass
         finally:
             fcntl.flock(self.fd, fcntl.LOCK_UN)
 
+    def _control(self, kind, request, data):
+        """One HID class request for feature report 0 of the settings interface. -> bytes moved"""
+        where, _ = data.buffer_info()
+        return fcntl.ioctl(self.fd, self.CONTROL, bytearray(struct.pack(
+            self.CTRL, kind, request, 0x0300, self.INTERFACE, 64, 5000, where)))
+
     def _set(self, report):
+        if self.usb:
+            if self._control(0x21, 9, array.array("B", report[1:])) != 64:
+                raise OSError(errno.EIO, "the packet was not sent completely")
+            return
         if fcntl.ioctl(self.fd, self.SFEATURE, bytearray(report)) != len(report):
             raise OSError(errno.EIO, "the packet was not sent completely")
 
     def _get(self):
+        if self.usb:
+            data = array.array("B", bytes(64))
+            if self._control(0xA1, 1, data) != 64:
+                raise OSError(errno.EIO, "the reply was too short")
+            return data.tobytes()
         buf = bytearray(65)
         if fcntl.ioctl(self.fd, self.GFEATURE, buf) != 65:
             raise OSError(errno.EIO, "the reply was too short")
         return bytes(buf[1:])
 
     def open_screen(self):
+        if not self.paths.screen:
+            raise DeviceError("io", NO_SCREEN)
         self.screen = _open(self.paths.screen, self.paths.screen_dev)
         for _ in range(64):  # forget old reports
             if self._input(0) is None:
@@ -315,10 +365,6 @@ class Keyboard:
     @property
     def fn_open(self) -> bool:
         return FN_LAYER_PROVEN and self.product == PRODUCT
-
-    @property
-    def screen_open(self) -> bool:
-        return self.product == PRODUCT
 
     def present(self) -> bool:
         return self.link.present()
@@ -513,8 +559,6 @@ class Keyboard:
 
     def upload_screen(self, frames: list[bytes], delays: list[int], progress=None):
         """Cannot be cancelled: a keyboard that misses pages stops responding until it is replugged."""
-        if not self.screen_open:
-            raise DeviceError("protocol", SCREEN_BLOCKED)
         data = core.encode_screen(frames, delays)
         with self._transaction():
             self.link.open_screen()

@@ -50,6 +50,10 @@ static struct {
     bool chord_done, knob_down, knob_long, usage_taken, tap_up;
     bool no_auto;          /* opening by itself: done, or not wanted */
     bool cause_read, early; /* started by power-on, so it may open early */
+#ifdef STOCK_FIRST_120
+    bool knob_taken;
+    uint8_t knob_was;      /* ST_KNOB_MODE before that */
+#endif
     uint8_t fails;         /* what the mark said before this opening */
     uint8_t usage_lo, usage_hi;
     uint8_t rest, between; /* knob contacts: last resting position, and what came since */
@@ -201,10 +205,27 @@ static void pause_stock(void)
     ST_EVENT_OUT = ST_EVENT_IN;
 }
 
+#ifdef STOCK_FIRST_120
+/* Firmware 1.20 starts with the knob on its menu. Make it the volume, once, as
+ * all other versions have it: then Fn + knob means the stock menu here too, and
+ * the stock firmware releases the volume keys of send_volume(). */
+static void take_knob(void)
+{
+    if (s.knob_taken)
+        return;
+    s.knob_taken = true;
+    s.knob_was = ST_KNOB_MODE;
+    ST_KNOB_MODE = 1;
+}
+#define MENU_OPEN (s.knob_taken && ST_MENU)
+#else
+#define MENU_OPEN ST_MENU
+#endif
+
 /* Nobody wants the screen, though the stock clock may just be drawing (it does every second) */
 static bool screen_idle(void)
 {
-    return (ST_PAGE == 1 || ST_PAGE == 12) && !ST_MENU && !ST_DARK && !ST_UPLOAD;
+    return (ST_PAGE == 1 || ST_PAGE == 12) && !MENU_OPEN && !ST_DARK && !ST_UPLOAD;
 }
 
 static bool screen_free(void) { return screen_idle() && ST_COPY_DONE == 1; }
@@ -285,6 +306,9 @@ static void open(bool by_hand)
     memcpy(data_start, data_load, (uint32_t)((char *)data_end - (char *)data_start));
     memset(bss_start, 0, (uint32_t)((char *)bss_end - (char *)bss_start));
     stack_bottom[0] = CANARY;
+#ifdef STOCK_FIRST_120
+    take_knob();
+#endif
     s.state = OPEN;
     s.opened_at = s.drew_at = s.ms;
     s.knob_down = down(COL_KNOB, BIT_KNOB);
@@ -442,6 +466,10 @@ uint32_t hook_main(void)
         if (s.esc >= ESC_MS) {
             if (s.state == OPEN)
                 close(true);
+#ifdef STOCK_FIRST_120
+            if (s.knob_taken)
+                ST_KNOB_MODE = s.knob_was;
+#endif
             s.state = OFF;
             return 0;
         }
@@ -449,6 +477,10 @@ uint32_t hook_main(void)
     if (s.state == WAIT && s.ms >= START_MS && !s.esc)
         s.state = READY;
 #ifdef PATCH_AUTO
+#ifdef STOCK_FIRST_120
+    if (s.ms >= EARLY_MS && !s.esc)
+        take_knob();
+#endif
     if (s.ms < EARLY_MS || s.state == OPEN || !screen_idle())
         s.free = 0;
     else if (s.free < AGAIN_MS)

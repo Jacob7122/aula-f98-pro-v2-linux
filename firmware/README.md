@@ -2,7 +2,8 @@
 
 An open-source system for the small colour screen of the AULA F98 Pro V2
 keyboard: clock and status, a menu for the lighting and the keyboard's
-settings, 19 screen themes, and two games (Blocks and Pong).
+settings, 19 screen themes, and four games (Blocks,
+Pong, Breakout and a 3D maze).
 
 **It runs on a real keyboard,** added to AULA's own firmware. How to install it, and the risks:
 [INSTALL.md](INSTALL.md). How that works: [patch/README.md](patch/README.md).
@@ -29,14 +30,17 @@ its commands are described at the top of `sim/headless.c`.
 
 ## Controls in the simulator
 
-| | Menu | Blocks | Pong |
-| --- | --- | --- | --- |
-| Turn knob | choose | move | paddle (left one with two players) |
-| Press knob | select | rotate | pause |
-| Hold knob | back | hard drop | pause |
-| Arrows | choose, back, select | move, rotate, soft drop | paddle (right one with two players) |
-| Enter / Space | select | rotate back / hard drop | pause |
-| Esc | back | pause | pause |
+| | Menu | Blocks | Pong | Breakout | 3D maze |
+| --- | --- | --- | --- | --- | --- |
+| Turn knob | choose | move | paddle (left one with two players) | paddle | turn left, right |
+| Press knob | select | rotate | pause | launch the ball | walk |
+| Hold knob | back | hard drop | pause | pause | pause |
+| Arrows | choose, back, select | move, rotate, soft drop | paddle (right one with two players) | paddle, launch | turn, walk |
+| Enter / Space | select | rotate back / hard drop | pause | launch the ball | walk |
+| Esc | back | pause | pause | pause | pause |
+
+In the maze, walk to the smiley. After a push you walk on by yourself through corridors
+where there is nothing to decide.
 
 On the keyboard only the knob is used, and Pong is offered against the computer only.
 

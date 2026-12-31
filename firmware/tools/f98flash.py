@@ -38,19 +38,13 @@ from dry_visit import BOOT_ID, CHECKSUM, IDENTIFY, LEAVE, MAGIC, STOCK_ID, Ident
 SIZE, CHUNKS, PAGES = 0x40000, 4096, 256
 OFFICIAL_SHA = "533a76eaede3c340ffab2b9b2c264ceac514514ae78fd0e48b0aff1c0461195e"
 FIRST_SHA = "ba499454f6eb0ac720f846f17bc45120dfc036264bb80c2f1c13934fec8577f3"  # first F98 Pro, firmware 1.07
+FIRST_120_SHA = "eca35d5ad27c7d9092b3a2f8ea80b8c6572ea0baede7912e5dc0e8f486208c84"  # first F98 Pro, firmware 1.20
 END_MARK = bytes.fromhex("5555aaaa")
 CHANGEABLE = ((0x804, 0x808), (0x19400, 0x3C000))  # one call in the main loop, and flash that was empty
-FIRST_CHANGEABLE = ((0x742, 0x746), (0x19400, 0x3C000))
+FIRST_CHANGEABLE = ((0x742, 0x746), (0x19400, 0x3C000))  # firmware 1.07 only; 1.20 has the call where the V2 has it
 
 ERASE = struct.pack("<4sII", bytes.fromhex("04aa5500"), 0, PAGES).ljust(64, b"\0")
 WRITE = struct.pack("<4sII", bytes.fromhex("05aa5500"), 0, CHUNKS).ljust(64, b"\0")
-
-# USB without the HID driver, for the bootloader's own ID, which gets no hidraw device on Linux.
-CTRL = "@BBHHHIP"  # struct usbdevfs_ctrltransfer
-USB_CONTROL = 3 << 30 | struct.calcsize(CTRL) << 16 | ord("U") << 8
-# Takes interface 0 from any driver except usbfs, which would be another program like this one.
-CLAIM = struct.pack("=II256s", 0, 2, b"usbfs")  # struct usbdevfs_disconnect_claim
-USB_CLAIM = 2 << 30 | len(CLAIM) << 16 | ord("U") << 8 | 27
 
 ROUNDS = 5
 MARK = "/var/lib/f98flash/erase-started"  # the same file from every folder and under sudo
@@ -82,7 +76,7 @@ def word_sum(data):
 class Image:
     """Only official() and patched() make one, after checking it."""
 
-    def __init__(self, data, name, key, product=dv.PRODUCT):
+    def __init__(self, data, name, key, product=dv.PRODUCT, version=dv.VERSION):
         if key is not Image._key:
             raise ValueError("images come from official() or patched()")
         # If the bootloader fell out of step, a packet could be taken for a command. So none may look like one.
@@ -90,6 +84,7 @@ class Image:
             if data[i + 1:i + 4] == b"\xaa\x55\0" or data[i:i + 8] == MAGIC[:8]:
                 raise Problem(f"The packet at {i:05x} looks like a command of the bootloader.")
         self.data, self.name, self.sum, self.product = data, name, word_sum(data), product
+        self.version = version  # how the keyboard names it on the USB
         self.sha = hashlib.sha256(data).hexdigest()
 
     _key = object()
@@ -112,9 +107,11 @@ def load(path):
 def official(data):
     sha = hashlib.sha256(data).hexdigest()
     if sha == FIRST_SHA:
-        return Image(data, "the official AULA firmware of the first F98 Pro", Image._key, dv.FIRST)
+        return Image(data, "the official AULA firmware of the first F98 Pro", Image._key, dv.FIRST, dv.FIRST_VERSION)
+    if sha == FIRST_120_SHA:
+        return Image(data, "the official AULA firmware 1.20 of the first F98 Pro", Image._key, dv.FIRST, dv.FIRST_120)
     if sha != OFFICIAL_SHA:
-        raise Problem("This is not the official image of the F98 Pro V2 (sha256 533a76ea...) or the first F98 Pro (ba499454...).")
+        raise Problem("This is not the official image of the F98 Pro V2 (sha256 533a76ea...) or the first F98 Pro (1.07: ba499454..., 1.20: eca35d5a...).")
     return Image(data, "the official AULA firmware", Image._key)
 
 
@@ -123,7 +120,7 @@ def patched(data, stock):
     if len(data) != SIZE or data[-4:] != END_MARK:
         raise Problem("The image has not 256 KB or no end mark.")
     a, b = bytearray(stock.data), bytearray(data)
-    for first, last in FIRST_CHANGEABLE if stock.product == dv.FIRST else CHANGEABLE:
+    for first, last in FIRST_CHANGEABLE if stock.version == dv.FIRST_VERSION else CHANGEABLE:
         a[first:last] = b[first:last] = bytes(last - first)
     if a != b:
         at = next(i for i in range(SIZE) if a[i] != b[i])
@@ -138,7 +135,7 @@ def patched(data, stock):
         raise Problem(f"The patcher's own check refuses the image: {e}.") from None
     finally:
         sys.path.pop(0)
-    return Image(data, "a PATCHED firmware" + (" for the first F98 Pro" if stock.product == dv.FIRST else ""), Image._key, stock.product)
+    return Image(data, "a PATCHED firmware" + (" for the first F98 Pro" if stock.product == dv.FIRST else ""), Image._key, stock.product, stock.version)
 
 
 def same_version(board, stock, sys_root="/sys", **_):
@@ -149,7 +146,7 @@ def same_version(board, stock, sys_root="/sys", **_):
     if board.product != stock.product:
         raise Problem(f'This keyboard is "{board.product}", but the image is for "{stock.product}". '
                       "The wrong one can break it for good.")
-    if stock.product == dv.FIRST and dv.is_ours(board):  # other versions may describe themselves in their own way
+    if stock.product == dv.FIRST and board.version == stock.version:  # others may describe themselves in their own way
         try:
             told = Path(sys_root, "bus/usb/devices", board.port, "descriptors").read_bytes()
         except OSError:
@@ -177,43 +174,6 @@ def feature_node(board):
     return fit[0] if len(fit) == 1 else None
 
 
-class UsbPort:
-    """Interface 0 without the HID driver. It is taken from the driver if there is one."""
-
-    def __init__(self, node, ioctl=fcntl.ioctl):
-        self.ioctl = ioctl
-        try:
-            self.fd = os.open(node.path, os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW)
-        except OSError as e:
-            raise Problem(f"Could not open {node.path} ({e.strerror}).") from None
-        try:
-            number = os.fstat(self.fd).st_rdev
-            if f"{os.major(number)}:{os.minor(number)}" != node.dev:
-                raise Problem("The keyboard was replugged.")
-            ioctl(self.fd, USB_CLAIM, bytearray(CLAIM))
-        except OSError as e:
-            self.close()
-            raise Problem(f"Another program holds the bootloader ({e.strerror}).") from None
-        except BaseException:
-            self.close()
-            raise
-
-    def control(self, kind, request, data):
-        """One HID class request for feature report 0. Returns the number of bytes moved."""
-        where, _ = data.buffer_info()
-        return self.ioctl(self.fd, USB_CONTROL, bytearray(struct.pack(CTRL, kind, request, 0x0300, 0, 64, 5000, where)))
-
-    def get(self):
-        data = array.array("B", bytes(64))
-        size = self.control(0xA1, 1, data)  # first, as it fills data
-        return data.tobytes()[:size]
-
-    def close(self):
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd = None
-
-
 class Rom:
     """The bootloader, and what is known about the memory behind it.
 
@@ -232,7 +192,7 @@ class Rom:
         self.close()
         self.mode, self.last = "unknown", None
         node = feature_node(board)
-        self.port = dv.Port(node, self.ioctl) if node else UsbPort(usb_node(board, **self.roots), self.ioctl)
+        self.port = dv.connect(node or usb_node(board, **self.roots), self.ioctl)
 
     def close(self):
         if self.port:
@@ -264,7 +224,7 @@ class Rom:
         elif self.mode == "data":
             self.index += 1
         try:
-            if isinstance(self.port, UsbPort):
+            if isinstance(self.port, dv.UsbPort):
                 full = self.port.control(0x21, 9, array.array("B", report)) == 64
             else:
                 full = self.ioctl(self.port.fd, dv.SET_FEATURE, bytearray(b"\0" + report)) == 65
@@ -668,8 +628,9 @@ class Flash:
             self.sleep(.25)
             passed = self.now() - start
             stock, boot = self.here(STOCK_ID), self.here(BOOT_ID)
-            if stock and stock.number != self.board.number and dv.is_ours(stock) and stock.product == self.stock.product \
-                    and dv.control_node(stock):
+            # after a write only the version that was written counts: the old one would mean that something else is running
+            right = stock and (stock.version == self.rom.image.version or not self.rom.verified and dv.expected(stock, self.board))
+            if right and stock.number != self.board.number and stock.product == self.stock.product and dv.control_node(stock):
                 seen = seen if seen is not None else self.now()
                 if self.now() - seen >= 2 and passed >= dv.QUIET:
                     return True
@@ -894,12 +855,20 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
             return in_the_way(board, proc, **roots), on_battery(sys_root)
         others, battery = obstacles()
         show_plan(board, image, stock, word, args.rescue, others, battery)
-        if first:
-            print("\nFIRST F98 PRO: NOBODY HAS DONE THIS ON A REAL ONE YET. It was tested in an emulator only.\n"
+        if image.version == dv.FIRST_120 and args.image:
+            print("\nF98 OS ON FIRMWARE 1.20: WRITTEN TO ONLY ONE REAL KEYBOARD SO FAR. It works there. Yours may have other parts inside.\n"
                   "It can break the keyboard for good. Go on only if you accept that.")
+        elif image.version == dv.FIRST_120:
+            print("\nFIRMWARE 1.20: WRITTEN TO ONLY ONE REAL KEYBOARD SO FAR. There it brought back the knob and screen, which 1.07 had\n"
+                  "left dead. It is plain AULA firmware without F98 OS, taken from Womier's driver. It may not fit yours.\n"
+                  "It can break the keyboard for good. Go on only if you accept that.")
+        elif first:
+            print("\nFIRST F98 PRO: THIS HAS BEEN DONE ON ONLY ONE REAL ONE. ITS KNOB AND SCREEN DID NOT WORK WITH IT.\n"
+                  "It can break the keyboard for good. Go on only if you accept that.")
+        if first and board.version == dv.FIRST_120 and stock.version != dv.FIRST_120:
+            print("\nTHIS KEYBOARD RUNS 1.20 AND WOULD GET 1.07. If it was given 1.20 because its knob and screen were dead, they die again.")
         if other:
-            known = next(version for product, version in dv.KNOWN if product == stock.product)
-            print(f"\nFIRMWARE {board.version or 'WITHOUT A VERSION'} IS REPLACED BY {known}: THERE IS NO WAY BACK. We have no copy of yours, and it\n"
+            print(f"\nFIRMWARE {board.version or 'WITHOUT A VERSION'} IS REPLACED BY {stock.version}: THERE IS NO WAY BACK. We have no copy of yours, and it\n"
                   "cannot be read out. A keyboard sold with another version may have other parts inside. Then this can leave\n"
                   "the keys, the knob, the screen or the wireless dead, or the whole keyboard, for good.")
         if args.plan:

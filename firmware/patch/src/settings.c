@@ -359,18 +359,31 @@ void settings_reset(void)
  * colour from bytes 20h-26h of its page. It never writes these, so they hold the
  * factory's 10h and 0Ch, far outside the tables, and the lights stay dark. The right
  * values are all there: colour and direction in the page of command 13h,
- * brightness and speed next to the effect. */
+ * brightness and speed next to the effect. Firmware 1.20 of the first F98 Pro
+ * takes them all from the page of command 13h instead: right after that command,
+ * but a brightness or speed set with the Fn keys since then is lost. */
 static void light_restore(void)
 {
     const uint8_t *st = (const uint8_t *)ST_PAGE_STATE, *li = (const uint8_t *)ST_PAGE_LIGHT;
     if (ST_MODE != 0xFF || st[0] != 0xA5 || st[2] != 0xFF || li[14] != 0xAA || li[15] != 0x55)
         return;
+#ifdef STOCK_FIRST_120
+    for (int i = 0; i < 3; i++) /* changed since the start: leave it */
+        if (ST_LIGHT[1 + i] != li[1 + i])
+            return;
+    for (int i = 0; i < 4; i++)
+        if (ST_LIGHT[7 + i] != li[8 + i])
+            return;
+    if (ST_BRIGHT != li[9] || ST_SPEED != li[10])
+        return;
+#else
     for (int i = 0; i < 3; i++) /* changed since the start: leave it */
         if (ST_LIGHT[1 + i] != st[0x20 + i])
             return;
     if (ST_LIGHT[7] != st[0x23] || ST_LIGHT[8] != st[0x24] || ST_LIGHT[9] != st[0x25] || ST_LIGHT[10] != st[0x26] ||
         ST_BRIGHT != st[0x24] || ST_SPEED != st[0x25])
         return;
+#endif
     light_t l = {li[0], li[1], li[2], li[3], li[8] == 1, st[4], st[5], li[11] == 1 || li[11] == 2};
     uint8_t e = l.effect && l.effect != 0x80 ? (uint8_t)(l.effect - 1) : 0x14;
     if (e > 0x14 || e != ST_EFFECT || e != st[1] || l.bright > 5 || l.speed > 5)
@@ -400,9 +413,15 @@ static bool light_step(void)
     }
     uint8_t s[0x27];
     memcpy(s, (const void *)ST_PAGE_STATE, sizeof s);
+#ifdef STOCK_FIRST_120
+    uint8_t knob = s[0] == 0xA5 ? s[16] : 0; /* what the owner chose, not what take_knob() made of it */
+#endif
     s[0] = 0xA5;
     for (unsigned i = 0; i < sizeof from / sizeof from[0]; i++)
         s[1 + i] = B8(0x20000000 + from[i]);
+#ifdef STOCK_FIRST_120
+    s[16] = knob;
+#endif
     if (own) { /* where the stock start looks for them, see light_restore() */
         const uint8_t d[7] = {l.r, l.g, l.b, l.rainbow, l.bright, l.speed, l.way};
         memcpy(s + 0x20, d, sizeof d);

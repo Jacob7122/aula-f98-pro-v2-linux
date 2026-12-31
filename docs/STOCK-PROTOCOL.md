@@ -80,6 +80,9 @@ No encoder in the app produces the bootloader packet today. A check in the send 
 - Frame limit 141; see section 0. The driver enforces the same number.
 - If pages are missing, the transfer ends after 2 s but the screen stays in upload mode. A complete new upload probably
   recovers it without a replug. **Guess.**
+- The first F98 Pro, firmware 1.07 and 1.20, read in the code but not emulated: an upload also starts at 0x740000, has no
+  bounds check, and is played from 0x740100 in steps of 64800 bytes. AULA's software for it says "Maximum allowable 141
+  frames". **Likely.**
 
 ## 4. Effects and lighting (`04 13`)
 

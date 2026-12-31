@@ -497,7 +497,7 @@ static int list_count(void)
     switch (os.screen) {
     case F98_SCR_MENU: return MENU_COUNT;
     case F98_SCR_EDIT: return f98_value_count((f98_setting_t)os.edit);
-    case F98_SCR_GAMES: return 2;
+    case F98_SCR_GAMES: return 4;
     case F98_SCR_PONG_MODE: return F98_PONG_MODES;
     default: return 0;
     }
@@ -514,6 +514,8 @@ static void list_item(int i, f98_row_t *r, char *buf, uint16_t swatch[4])
     static const char *const actions[] = {"Games", "About", "Factory reset", "Exit"};
     static const uint8_t icons[] = {F98_ICON_PAD, F98_ICON_INFO, F98_ICON_RESET, F98_ICON_PLAY};
     static const char *const modes[] = {"Easy", "Normal", "Hard", "Two players"};
+    static const char *const games[] = {"Blocks", "Pong", "Breakout", "3D maze"};
+    static const uint8_t game_icons[] = {F98_ICON_BLOCKS, F98_ICON_PADDLE, F98_ICON_BREAKOUT, F98_ICON_MAZE};
     const uint8_t effect = os.set[F98_SET_EFFECT];
 
     memset(r, 0, sizeof *r);
@@ -547,8 +549,8 @@ static void list_item(int i, f98_row_t *r, char *buf, uint16_t swatch[4])
             r->value_icon = F98_ICON_CHECK;
         break;
     case F98_SCR_GAMES:
-        r->label = i ? "Pong" : "Blocks";
-        r->icon = i ? F98_ICON_PADDLE : F98_ICON_BLOCKS;
+        r->label = games[i];
+        r->icon = game_icons[i];
         if (!i && os.best) {
             f98_utoa(os.best, buf);
             r->value = buf;
@@ -883,10 +885,10 @@ static void choose(void)
         go(F98_SCR_MENU, true);
         break;
     case F98_SCR_GAMES:
-        if (sel)
+        if (sel == 1)
             open_list(F98_SCR_PONG_MODE, os.set[F98_SET_PONG_LEVEL], false);
         else
-            start_game(F98_PLAY_BLOCKS, 0);
+            start_game(sel == 0 ? F98_PLAY_BLOCKS : sel == 2 ? F98_PLAY_BREAKOUT : F98_PLAY_MAZE, 0);
         break;
     case F98_SCR_PONG_MODE:
         if (os.set[F98_SET_PONG_LEVEL] != sel) {
@@ -1099,7 +1101,11 @@ void f98_os_tick(void)
         os.wipe = 0;
         f98_gfx_dirty_none(); /* the port is drawing */
     } else {
-        f98_gfx_flush(paint);
+        int top = f98_play_pairs();
+        if (top && os.screen == F98_SCR_PLAY && !os.wipe && !os.toast)
+            f98_gfx_flush_pairs(paint, top);
+        else
+            f98_gfx_flush(paint);
     }
 }
 

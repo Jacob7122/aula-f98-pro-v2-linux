@@ -3,13 +3,19 @@
 # make test     patch the owner's image and test it in the emulator
 #               (needs cc, Python with NumPy and Pillow, and IMAGE)
 # Nothing here can write to a keyboard.
-# make MODEL=first ...   the same for the first F98 Pro (USB name AULA-F98Pro)
+# make MODEL=first ...   the same for the first F98 Pro (USB name AULA-F98Pro), firmware 1.07
+# make MODEL=first-1.20 ...   the same for its firmware 1.20
 MODEL  ?= v2
 ifeq ($(MODEL),first)
 OUT    ?= $(HOME)/.cache/f98-v1-study/patch
 IMAGE  ?= $(HOME)/.cache/f98-v1-study/first-CAFE.bin
 LOW    := 0x20002518
 MDEF   := -DSTOCK_FIRST
+else ifeq ($(MODEL),first-1.20)
+OUT    ?= $(HOME)/.cache/f98-v1-study/patch-1.20
+IMAGE  ?= $(HOME)/.cache/f98-v1-study/first-4ACA.bin
+LOW    := 0x20002790
+MDEF   := -DSTOCK_FIRST_120
 else
 OUT    ?= $(HOME)/.cache/f98-firmware-study/patch
 IMAGE  ?= $(HOME)/.cache/f98-firmware-study/stock-59DF.bin

@@ -74,7 +74,9 @@ class Cli(unittest.TestCase):
         self.assertIn("cannot report", text)
 
     def test_status_without_keyboard(self):
-        with mock.patch.object(device, "fake_wanted", lambda: False), mock.patch.object(device, "find", lambda: None):
+        empty = self.dir / "no-usb"     # not the keyboard that is really plugged in
+        with mock.patch.object(device, "fake_wanted", lambda: False), mock.patch.object(device, "find", lambda: None), \
+                mock.patch.object(device.why_missing, "__defaults__", (str(empty),)):
             self.assertIn("No F98 Pro found", self.run_cli("status", code=1))
 
     def test_settings_keep_the_rest_and_ask_once(self):

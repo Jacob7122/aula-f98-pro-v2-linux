@@ -6,12 +6,14 @@ No real device is opened: os.open refuses everything below /dev here.
 """
 import ast
 import contextlib
+import ctypes
 import errno
 import io
 import os
 import re
 import signal
 import sys
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,12 +34,17 @@ def safe_open(path, *args, **kwargs):
 
 
 class Fake:
-    """A keyboard with stock firmware and a ROM. Time passes only in sleep() and in slow calls."""
+    """A keyboard with stock firmware and a ROM. Time passes only in sleep() and in slow calls.
+
+    looks     product and version that it keeps when it restarts
+    no_input  like 1.07 of the first F98 Pro: interface 3 has no IN endpoint, so Linux makes no hidraw device for it
+    """
 
     def __init__(self, root, identity=GOOD, total=0xB0EF, **quirks):
         self.root, self.identity, self.total, self.quirks = Path(root), identity, total, quirks
         self.sent, self.time, self.state, self.reply, self.events = [], 0.0, "app", bytes(64), []
         self.number, self.hidraw, self.plugged = 5, 3, False
+        self.looks, self.no_input, self.claimed = quirks.pop("looks", {}), quirks.pop("no_input", False), None
         (self.root / "dev").mkdir()
         (self.root / "log").mkdir()
         (self.root / "proc").mkdir()
@@ -46,9 +53,10 @@ class Fake:
 
     # ---- the pretend /sys
     def add(self, port="1-1", usb_id=dv.STOCK_ID, version="0101", product=dv.PRODUCT, number=None,
-            descriptor=dv.DESCRIPTOR):
+            descriptor=dv.DESCRIPTOR, no_input=None):
         usb = self.root / "sys/bus/usb/devices" / port
-        for i in range(4) if usb_id == dv.STOCK_ID else [0]:
+        no_input = usb_id == dv.STOCK_ID and (self.no_input if no_input is None else no_input)
+        for i in range(3 if no_input else 4) if usb_id == dv.STOCK_ID else [0]:
             name = f"hidraw{self.hidraw}"
             self.hidraw += 1
             hid = usb / f"{port}:1.{i}/0003:0C45:X.{self.hidraw:04X}"
@@ -60,8 +68,17 @@ class Fake:
         for key, value in dict(idVendor=usb_id[:4], idProduct=usb_id[5:], bcdDevice=version, product=product,
                                devnum=number or self.number).items():
             (usb / key).write_text(f"{value}\n")
+        if no_input:
+            (usb / "descriptors").write_bytes(b"\x12\1" + bytes(16) + dv.NO_INPUT)
+            (usb / "busnum").write_text("1\n")
+            (usb / "dev").write_text("0:0\n")
+            node = self.root / f"dev/bus/usb/001/{int(number or self.number):03}"
+            node.parent.mkdir(parents=True, exist_ok=True)
+            node.write_bytes(b"")
 
     def plug(self, **kw):
+        if kw.get("usb_id", dv.STOCK_ID) == dv.STOCK_ID:
+            kw = {**self.looks, **kw}
         self.add(**kw)
         self.plugged = True
 
@@ -97,6 +114,19 @@ class Fake:
     # ---- the pretend ioctl
     def ioctl(self, fd, request, buffer):
         os.fstat(fd)  # must be open
+        if request == dv.USB_CLAIM:
+            assert struct.unpack(dv.CLAIM, buffer)[:2] == (3, 2) and buffer[8:14] == b"usbfs\0"
+            self.claimed = 3
+            return 0
+        if request == dv.USB_CONTROL:
+            kind, req, value, index, size, _, where = struct.unpack(dv.CTRL, buffer)
+            assert (value, index, size) == (0x300, self.claimed, 64)
+            assert (kind, req) in ((0x21, 9), (0xA1, 1))
+            data = bytearray(b"\0" + ctypes.string_at(where, 64))
+            moved = self.ioctl(fd, dv.SET_FEATURE if req == 9 else dv.GET_FEATURE, data)
+            if req == 1:
+                ctypes.memmove(where, bytes(data[1:]), 64)
+            return moved - 1
         assert len(buffer) == 65 and buffer[0] == 0
         if not self.plugged or self.state == "gone":
             raise OSError(errno.ENODEV, "No such device")
@@ -159,7 +189,7 @@ class Case(unittest.TestCase):
         self.out = io.StringIO()
         with contextlib.redirect_stdout(self.out):
             code = dv.main(list(argv), ask=lambda _: word, now=fake.now, sleep=fake.sleep,
-                           port_type=lambda node: dv.Port(node, fake.ioctl), proc=str(fake.root / "proc"),
+                           port_type=lambda node: dv.connect(node, fake.ioctl), proc=str(fake.root / "proc"),
                            folder=str(fake.root / "log"), **fake.roots)
         self.text = self.out.getvalue()
         return code
@@ -297,6 +327,67 @@ class Visits(Case):
         self.assertTrue(v.back)
 
 
+class WithoutHidraw(Case):
+    """Firmware 1.07 of the first F98 Pro, as Linux shows it: the settings interface has no driver."""
+    LOOKS = {"product": dv.FIRST, "version": "0107"}
+
+    def test_visit_over_the_usb_device(self):
+        f = Fake(self.root, no_input=True, looks=self.LOOKS, total=dv.KNOWN[dv.FIRST, "0107"])
+        node = dv.control_node(dv.pick(**f.roots))
+        self.assertTrue(node.path.endswith("/dev/bus/usb/001/005"), node)
+        self.assertEqual(self.visit(f), 0, self.text)
+        self.assertEqual((f.names(), f.claimed), ("magic 1 6 7", 3))
+        self.assertNotIn("not seen", self.text)
+
+    def test_only_the_four_reports(self):
+        f = Fake(self.root, no_input=True, looks=self.LOOKS)
+        port = dv.connect(dv.control_node(dv.pick(**f.roots)), f.ioctl)
+        self.addCleanup(port.close)
+        self.assertIsInstance(port, dv.UsbPort)
+        for report in (b"", bytes(64), dv.MAGIC[:-1], dv.MAGIC + b"\0", b"\4" + dv.IDENTIFY[1:], b"\5" + dv.IDENTIFY[1:]):
+            with self.assertRaises(ValueError):
+                port.send(report)
+        self.assertEqual(f.sent, [])
+        port.send(dv.IDENTIFY)
+        self.assertEqual(f.sent, [dv.IDENTIFY])
+
+    def test_replugged_or_locked(self):
+        f = Fake(self.root, no_input=True, looks=self.LOOKS)
+        node = dv.control_node(dv.pick(**f.roots))
+        with self.assertRaises(dv.Problem):
+            dv.connect(node._replace(dev="189:527"), f.ioctl)
+        port = dv.connect(node, f.ioctl)
+        with self.assertRaises(dv.Problem):
+            dv.connect(node, f.ioctl)
+        port.close()
+        dv.connect(node, f.ioctl).close()
+        self.assertEqual(f.sent, [])
+
+    def test_only_for_this_model_and_description(self):
+        def without(f, told=None):
+            if told is not None:
+                (f.root / "sys/bus/usb/devices/1-1/descriptors").write_bytes(told)
+            self.assertIsNone(dv.control_node(dv.boards(dv.STOCK_ID, **f.roots)[0]))
+            self.assertEqual(self.visit(f), 2)
+            self.assertEqual(f.sent, [])
+        for looks, told in (({}, None), ({"product": dv.PRODUCT, "version": "0107"}, None),
+                            (self.LOOKS, b""), (self.LOOKS, dv.NO_INPUT[:-1] + b"\2")):
+            with self.subTest(looks=looks, told=told), tempfile.TemporaryDirectory(dir=self.root) as root:
+                without(Fake(root, no_input=True, looks=looks), told)
+
+    def test_unknown_version_comes_back(self):
+        f = Fake(self.root, looks={"product": dv.FIRST, "version": "0125"})
+        self.visit(f)
+        self.assertEqual(f.names(), "magic 1 6 7")
+        self.assertNotIn("not seen", self.text)
+
+    def test_something_else_comes_back(self):
+        f = Fake(self.root, looks={"product": dv.FIRST, "version": "0125"})
+        f.quirks["on_send"] = lambda f, report: f.looks.update(version="0126")
+        self.assertEqual(self.visit(f), 1)
+        self.assertIn("not seen", self.text)
+
+
 class Before(Case):
     def refused(self, f, text, **kw):
         self.assertEqual(self.visit(f, **kw), 2)
@@ -375,15 +466,21 @@ class OnlyFourReports(Case):
 
     def test_source_has_one_place_that_writes(self):
         tree = ast.parse(SOURCE.read_text())
-        # self.ioctl is called in send() and get() only, and send() starts with the check.
-        users = {fn.name: [ast.unparse(c.args[1]) for c in ast.walk(fn) if isinstance(c, ast.Call)
-                           and ast.unparse(c.func).endswith("ioctl")]
-                 for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef)}
-        self.assertEqual({k: v for k, v in users.items() if v}, {"send": ["SET_FEATURE"], "get": ["GET_FEATURE"]})
-        send = next(fn for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef) and fn.name == "send")
-        self.assertEqual(ast.unparse(send.body[0]).split("\n")[0],
-                         "if report not in (MAGIC, IDENTIFY, CHECKSUM, LEAVE):")
-        self.assertIsInstance(send.body[0].body[0], ast.Raise)
+        # The device is reached from the two port classes only, and every send() starts with the check.
+        def users(tree):
+            return [(fn.name, ast.unparse(c.args[1])) for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef)
+                    for c in ast.walk(fn) if isinstance(c, ast.Call) and ast.unparse(c.func).endswith(("ioctl", ".control"))]
+        parts = {c.name: users(c) for c in tree.body if isinstance(c, ast.ClassDef) and users(c)}
+        self.assertEqual(parts, {"Port": [("send", "SET_FEATURE"), ("get", "GET_FEATURE")],
+                                 "UsbPort": [("__init__", "USB_CLAIM"), ("control", "USB_CONTROL"), ("send", "9"), ("get", "1")]})
+        self.assertEqual(len(users(tree)), 6)
+        sends = [fn for c in tree.body if isinstance(c, ast.ClassDef) and c.name in parts
+                 for fn in c.body if isinstance(fn, ast.FunctionDef) and fn.name == "send"]
+        self.assertEqual(len(sends), 2)
+        for send in sends:
+            self.assertEqual(ast.unparse(send.body[0]).split("\n")[0],
+                             "if report not in (MAGIC, IDENTIFY, CHECKSUM, LEAVE):")
+            self.assertIsInstance(send.body[0].body[0], ast.Raise)
         calls = {ast.unparse(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call)}
         self.assertFalse(calls & {"os.write", "os.writev", "os.pwrite", "os.sendfile", "exec", "eval", "os.system"})
         imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}

@@ -56,7 +56,7 @@ PATCHED = pretend_patch(STOCK)
 SUM = fl.word_sum(STOCK)
 
 # The same for the first F98 Pro. Its USB description lies in the image, as in the real one.
-CONFIG = bytes.fromhex("09027400040100a032") + random.Random(7).randbytes(107)
+CONFIG = bytes.fromhex("09027400040100a032") + random.Random(7).randbytes(82) + dv.NO_INPUT
 DEVICE = bytes.fromhex("12010002000000 40 450c 0a80 0701 01020001".replace(" ", ""))
 
 
@@ -78,6 +78,24 @@ def pretend_first_patch(stock):
 FIRST = pretend_first()
 FIRST_PATCHED = pretend_first_patch(FIRST)
 FIRST_SHA = hashlib.sha256(FIRST).hexdigest()
+# Its firmware 1.20 has an IN endpoint at interface 3, so Linux makes a hidraw device for it
+def pretend_120():
+    d = bytearray(random.Random(120).randbytes(0x18400).ljust(fl.SIZE - 4, b"\xff") + fl.END_MARK)
+    d[0x804:0x808] = f98patch.bl(f98patch.FIRST_120.hook, f98patch.FIRST_120.target)
+    return bytes(d)
+
+
+def pretend_120_patch(stock, tag=f98patch.FIRST_120.tag):
+    d, code = bytearray(stock), tag.ljust(96, b"\0") + random.Random(6).randbytes(20000)
+    d[0x19440:0x19440 + len(code)] = code
+    d[0x19400:0x19440] = bytes(range(64))
+    d[0x804:0x808] = f98patch.bl(0x804, 0x19400)
+    return bytes(d)
+
+
+FIRST_120 = pretend_120()
+FIRST_120_PATCHED = pretend_120_patch(FIRST_120)
+FIRST_120_SHA = hashlib.sha256(FIRST_120).hexdigest()
 
 
 class Board(base.Fake):
@@ -86,7 +104,7 @@ class Board(base.Fake):
         settings[0x8000:0x8010] = b"my own settings!"
         self.memory = bytearray(memory if memory is not None else settings)
         self.before = bytes(self.memory)
-        self.good = {self.before, STOCK, PATCHED, FIRST, FIRST_PATCHED}  # what runs when started
+        self.good = {self.before, STOCK, PATCHED, FIRST, FIRST_PATCHED, FIRST_120, FIRST_120_PATCHED}  # what runs when started
         self.count, self.faults, self.left, self.commands = 0, {}, 0, []
         self.option, self.security, self.silent_until = quirks.pop("option", 0xFFFF), quirks.pop("security", 0x5A5A), 0
         self.kind = quirks.pop("kind", 5)
@@ -100,7 +118,7 @@ class Board(base.Fake):
     # ---- USB
     def add(self, port="1-1", usb_id=dv.STOCK_ID, **kw):
         if usb_id == dv.STOCK_ID:
-            kw = {**self.names, **kw}
+            kw = {**self.names, "no_input": dv.NO_INPUT in (self.told or b""), **kw}
         super().add(port, usb_id, **kw)
         usb = self.root / "sys/bus/usb/devices" / port
         if self.told is not None:
@@ -125,6 +143,10 @@ class Board(base.Fake):
             self.state = "app"
             if bytes(self.memory) in (FIRST, FIRST_PATCHED):
                 self.names["version"] = "0107"
+                if self.told is not None:
+                    self.told = DEVICE + CONFIG
+            elif bytes(self.memory) in (FIRST_120, FIRST_120_PATCHED):
+                self.names["version"], self.told = "0120", b"described in another way"
             elif bytes(self.memory) in (STOCK, PATCHED):
                 self.names.pop("version", None)
             self.plug()
@@ -150,17 +172,21 @@ class Board(base.Fake):
     # ---- requests
     def ioctl(self, fd, request, buffer):
         os.fstat(fd)
-        if request == fl.USB_CLAIM:
-            assert struct.unpack("=II256s", buffer)[:2] == (0, 2) and buffer[8:14] == b"usbfs\0"
+        if request == dv.USB_CLAIM:
+            interface, flags, _ = struct.unpack("=II256s", buffer)
+            assert flags == 2 and buffer[8:14] == b"usbfs\0"
+            running = dv.boards(dv.STOCK_ID, **self.roots)
+            assert interface == (3 if running else 0), "the wrong interface"
+            self.claimed = interface
             self.bound = False
             if self.quirks.get("claimed"):
                 raise OSError(errno.EBUSY, "Device or resource busy")
             return 0
         if not self.plugged or self.state == "gone":
             raise OSError(errno.ENODEV, "No such device")
-        if request == fl.USB_CONTROL:
-            kind, req, value, index, size, _, where = struct.unpack(fl.CTRL, buffer)
-            assert (value, index, size) == (0x300, 0, 64)
+        if request == dv.USB_CONTROL:
+            kind, req, value, index, size, _, where = struct.unpack(dv.CTRL, buffer)
+            assert (value, index, size) == (0x300, self.claimed, 64)
             if kind == 0xA1 and req == 1:
                 ctypes.memmove(where, self.answer_now(), 64)
             else:
@@ -293,8 +319,10 @@ class Case(unittest.TestCase):
         sha = hashlib.sha256(STOCK).hexdigest()
         for patch in (mock.patch("os.open", base.safe_open), mock.patch.object(fl, "OFFICIAL_SHA", sha),
                       mock.patch.object(f98patch, "MODELS", (f98patch.V2._replace(sha256=sha),
-                                                              f98patch.FIRST._replace(sha256=FIRST_SHA))),
-                      mock.patch.object(fl, "FIRST_SHA", FIRST_SHA)):
+                                                              f98patch.FIRST._replace(sha256=FIRST_SHA),
+                                                              f98patch.FIRST_120._replace(sha256=FIRST_120_SHA))),
+                      mock.patch.object(fl, "FIRST_SHA", FIRST_SHA),
+                      mock.patch.object(fl, "FIRST_120_SHA", FIRST_120_SHA)):
             patch.start()
             self.addCleanup(patch.stop)
         self.modes = []  # as root in earnest, here only noted
@@ -812,22 +840,24 @@ class Gate(Case):
                 rom.send(fl.ERASE)
 
     def test_source_has_one_place_that_writes(self):
+        def users(tree):
+            found = {}
+            for fn in ast.walk(tree):
+                if isinstance(fn, ast.FunctionDef):
+                    for c in ast.walk(fn):
+                        if isinstance(c, ast.Call) and ast.unparse(c.func).endswith(("ioctl", ".control")):
+                            found.setdefault(fn.name, []).append(ast.unparse(c.args[1]))
+            return found
         source = SOURCE.read_text()
         tree = ast.parse(source)
-        users = {}
-        for fn in ast.walk(tree):
-            if isinstance(fn, ast.FunctionDef):
-                for c in ast.walk(fn):
-                    if isinstance(c, ast.Call) and ast.unparse(c.func).endswith(("ioctl", "port.control")):
-                        users.setdefault(fn.name, []).append(ast.unparse(c.args[1]))
-        self.assertEqual(users, {"__init__": ["USB_CLAIM"], "control": ["USB_CONTROL"], "send": ["9", "dv.SET_FEATURE"]})
+        self.assertEqual(users(tree), {"send": ["9", "dv.SET_FEATURE"]})  # the ports of dry_visit.py have their own test
         calls = {ast.unparse(c.func) for c in ast.walk(tree) if isinstance(c, ast.Call)}
         self.assertFalse(calls & {"os.write", "os.writev", "os.pwrite", "exec", "eval", "os.system"})
         self.assertEqual(set(re.findall(r"0([0-9a-f])aa55", source.lower())), {"4", "5"})
         self.assertEqual((fl.ERASE[:12].hex(), fl.WRITE[:12].hex()),
                          ("04aa55000000000000010000", "05aa55000000000000100000"))
         self.assertFalse(any(fl.ERASE[12:] + fl.WRITE[12:]))
-        self.assertEqual((fl.USB_CONTROL, fl.USB_CLAIM), (0xC0185500, 0x8108551B))
+        self.assertEqual((dv.USB_CONTROL, dv.USB_CLAIM), (0xC0185500, 0x8108551B))
 
 
 class Broken(io.StringIO):
@@ -838,7 +868,8 @@ class Broken(io.StringIO):
 class FirstVersion(Case):
     """The first F98 Pro and the V2 must never get each other's firmware."""
     def first(self, state="app", told=DEVICE + CONFIG, **kw):
-        for name, data in (("first", FIRST), ("first-patched", FIRST_PATCHED)):
+        for name, data in (("first", FIRST), ("first-patched", FIRST_PATCHED), ("first-1.20", FIRST_120),
+                           ("first-1.20-patched", FIRST_120_PATCHED)):
             (self.root / name).write_bytes(data)
         return self.board(state, memory=FIRST, told=told, **{"product": dv.FIRST, "version": "0107", **kw})
 
@@ -855,8 +886,90 @@ class FirstVersion(Case):
             f = self.first()
             self.assertEqual(self.go(f, "first", *argv), 0)
             self.written(f, image)
-            self.assertIn("NOBODY HAS DONE THIS", self.text)
+            self.assertIn("ONLY ONE REAL ONE", self.text)
             self.assertIn("start, you will have to type: FIRST ", self.text)
+
+    def test_comes_back_without_hidraw(self):
+        f = self.first(told=b"other", version="0125")
+        self.assertTrue(dv.control_node(dv.pick(**f.roots)).path.rpartition("/")[2].startswith("hidraw"))
+        self.assertEqual(self.go(f, "first", str(self.root / "first-patched")), 0)
+        self.written(f, FIRST_PATCHED)
+        self.assertNotIn("not seen", self.text)
+        self.assertIn("/bus/usb/", dv.control_node(dv.pick(**f.roots)).path)
+        self.assertEqual(self.go(f, "first"), 0)  # and from there back to the official one
+        self.written(f, FIRST)
+
+    def test_firmware_120_and_back(self):
+        f = self.first()
+        self.assertEqual(self.go(f, "first-1.20"), 0)
+        self.written(f, FIRST_120)
+        self.assertIn("WRITTEN TO ONLY ONE REAL KEYBOARD", self.text)
+        self.assertNotIn("NO WAY BACK", self.text)  # 1.07 is known
+        self.assertIn(f"type: FIRST OFFICIAL {fl.word_sum(FIRST_120):04X}", self.text)
+        self.assertEqual(dv.pick(**f.roots).version, "0120")
+        self.assertIn("hidraw", dv.control_node(dv.pick(**f.roots)).path)
+        self.assertNotIn("THIS KEYBOARD RUNS 1.20", self.text)
+        self.assertEqual(self.go(f, "first"), 0)
+        self.written(f, FIRST)
+        self.assertIn("THIS KEYBOARD RUNS 1.20 AND WOULD GET 1.07", self.text)
+
+    def test_firmware_120_over_an_unknown_one(self):
+        f = self.first(told=b"other", version="0125")
+        self.assertEqual(self.go(f, "first-1.20"), 0)
+        self.written(f, FIRST_120)
+        self.assertIn("FIRMWARE 0125 IS REPLACED BY 0120: THERE IS NO WAY BACK", self.text)
+
+    def test_firmware_120_rescue(self):
+        f = self.first("waiting")
+        self.assertEqual(self.go(f, "first-1.20", "--rescue"), 0)
+        self.written(f, FIRST_120)
+
+    def test_firmware_120_patched(self):
+        f = self.first()
+        self.assertEqual(self.go(f, "first-1.20", str(self.root / "first-1.20-patched")), 0)
+        self.written(f, FIRST_120_PATCHED)
+        self.assertIn("F98 OS ON FIRMWARE 1.20: WRITTEN TO ONLY ONE REAL KEYBOARD SO FAR", self.text)
+        self.assertIn("type: FIRST PATCHED ", self.text)
+        self.assertEqual(dv.pick(**f.roots).version, "0120")
+
+    def test_firmware_120_takes_no_other_patch(self):
+        self.refused(self.first(), "first-1.20", str(self.root / "first-patched"))
+        self.refused(self.first(), "first", str(self.root / "first-1.20-patched"))
+        for tag in (f98patch.V2.tag, f98patch.FIRST.tag):  # the V2 has the same hook, so only the tag tells its code apart
+            f = self.first()
+            (self.root / "wrong").write_bytes(pretend_120_patch(FIRST_120, tag))
+            self.refused(f, "first-1.20", str(self.root / "wrong"))
+            self.assertIn("another keyboard version", self.text)
+
+    def test_firmware_120_only_for_the_first(self):
+        self.refused(self.board(), "first-1.20")
+
+    def test_another_known_version_after_a_write_is_no_success(self):
+        f = self.first()
+
+        def old_one_starts():
+            f.state, f.left = "app", 0
+            f.plug()
+        f.power_up = old_one_starts
+        self.assertEqual(self.go(f, "first-1.20"), 1)
+        self.assertIn("not seen coming back", self.text)
+
+    def test_the_old_version_after_a_write_is_no_success(self):
+        f = self.first(told=b"other", version="0125")
+
+        def old_one_starts():
+            f.state, f.left = "app", 0
+            f.plug()
+        f.power_up = old_one_starts
+        self.assertEqual(self.go(f, "first"), 1)
+        self.assertIn("not seen coming back", self.text)
+        self.assertNotIn("DONE.", self.text)
+
+    def test_no_driver_and_another_description(self):
+        for told in (b"", DEVICE, (DEVICE + CONFIG)[:-1] + b"\2"):
+            f = self.first()
+            (f.root / "sys/bus/usb/devices/1-1/descriptors").write_bytes(told)
+            self.refused(f, "first")
 
     def test_the_other_versions_image(self):
         self.refused(self.first(), "stock")
@@ -904,6 +1017,7 @@ class FirstVersion(Case):
         f = other(FIRST, kind=6)
         self.assertNotEqual(self.go(f, "first"), 0)
         self.assertNotIn(fl.ERASE, f.sent)
+        self.assertIn("STOPPED before erasing. The keyboard is back.", self.text)  # with the version it had
 
     def test_the_v2_word_is_not_enough(self):
         f = self.first()

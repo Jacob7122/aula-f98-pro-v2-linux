@@ -17,6 +17,11 @@ bool f98_gfx_is_dirty(void);
  * whole screen. `paint` draws the whole screen from the current state; everything
  * outside the strip is clipped. */
 void f98_gfx_flush(void (*paint)(void));
+/* The same for a picture whose rows from `top` on come in equal pairs: paints
+ * only one row of a pair, and up to F98_GFX_PAIRS pairs per call; only one pair
+ * when an area begins, as the caller has just spent time on making it. */
+#define F98_GFX_PAIRS 5
+void f98_gfx_flush_pairs(void (*paint)(void), int top);
 
 /* Drawing functions; only valid inside `paint`. */
 bool f98_gfx_visible(int x, int y, int w, int h);
@@ -24,6 +29,8 @@ void f98_gfx_clip_rows(int *y0, int *y1); /* rows being painted: y0 <= y < y1 */
 /* In rows y..y+h-1, fill `len` pixels every `step` pixels, starting at x. */
 void f98_gfx_comb(int x, int y, int h, int step, int len, uint16_t c);
 void f98_gfx_fill(int x, int y, int w, int h, uint16_t c);
+/* The pixels of row y, which must be one of those being painted: x0 <= x < x1 */
+uint16_t *f98_gfx_row(int y, int *x0, int *x1);
 void f98_gfx_row4(int y, const uint16_t c[4]); /* a full row of a 4-pixel pattern */
 void f98_gfx_pixel(int x, int y, uint16_t c);
 void f98_gfx_box(int x, int y, int w, int h, int t, uint16_t c);   /* outline */

@@ -27,6 +27,8 @@ enum {
     F98_ICON_PLAY = 52,
     F98_ICON_PLAYERS = 53,
     F98_ICON_LOCK = 54,
+    F98_ICON_BREAKOUT = 55,
+    F98_ICON_MAZE = 56,
 };
 
 #endif

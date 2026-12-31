@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # F98 OS on an AULA F98 Pro V2, or with --first on the first F98 Pro, step by step. Read INSTALL.md first.
+# --first-1.20 does the same on AULA's firmware 1.20 for the first F98 Pro.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 ME=$0
@@ -15,6 +16,16 @@ if [ "${1:-}" = --first ]; then
     DRIVER=$WORK/AULA_F98Pro_Software.exe
     MB=6.8
     ELF=$HERE/patch/prebuilt/f98os-first-auto.elf
+elif [ "${1:-}" = --first-1.20 ]; then
+    shift
+    ME="$0 --first-1.20"
+    MODEL=first-1.20
+    PRODUCT='AULA-F98Pro'
+    WORK=${F98_WORK:-$DATA/f98-os-first-1.20}
+    URL='https://cdn.shopify.com/s/files/1/0564/2289/1591/files/WOMIER_M87_Pro_Driver.exe'
+    DRIVER=$WORK/WOMIER_M87_Pro_Driver.exe
+    MB=6.7
+    ELF=$HERE/patch/prebuilt/f98os-first-1.20-auto.elf
 else
     MODEL=v2
     PRODUCT='AULA-F98Pro V2'
@@ -31,8 +42,9 @@ usage() {
     cat <<TXT
 Usage: firmware/flash.sh STEP            for the F98 Pro V2
        firmware/flash.sh --first STEP    for the first F98 Pro (EXPERIMENTAL, see INSTALL.md)
+       firmware/flash.sh --first-1.20 STEP    for the first F98 Pro on AULA's firmware 1.20 (EXPERIMENTAL)
 
-  prepare [DRIVER.exe]  get AULA's firmware out of their Windows driver and add F98 OS to it
+  prepare [DRIVER.exe]  get AULA's firmware out of the Windows driver and add F98 OS to it
                         (downloads the driver, $MB MB, unless you give a copy)
   plan                  show what a flash would do; sends nothing
   check                 ask the keyboard's chip who it is; writes nothing
@@ -74,7 +86,7 @@ prepare)
         if [ -n "${2:-}" ]; then
             DRIVER=$2
         elif [ ! -f "$DRIVER" ]; then
-            echo "Downloading AULA's driver ($MB MB). It is only read, never run:"
+            echo "Downloading the driver ($MB MB). It is only read, never run:"
             echo "  $URL"
             curl -fL --retry 3 -o "$DRIVER.part" "$URL"
             mv "$DRIVER.part" "$DRIVER"
@@ -97,8 +109,13 @@ check)
 flash)
     need "$NEW"
     if [ "$MODEL" = first ]; then
-        echo "WARNING: nobody has done this on a real first F98 Pro yet. It was only tested in an"
-        echo "emulator. It could break the keyboard for good."
+        echo "WARNING: this has been done on only one real first F98 Pro. It had firmware 1.25, and"
+        echo "its knob and screen did not work with F98 OS, because 1.07 does not fit its board. AULA's plain 1.20"
+        echo "(--first-1.20) brought them back. It could break the keyboard for good."
+        echo
+    elif [ "$MODEL" = first-1.20 ]; then
+        echo "WARNING: F98 OS on 1.20 has been written to only one real first F98 Pro. It works there."
+        echo "Yours may have other parts inside. It could break the keyboard for good."
         echo
     fi
     root "$HERE/tools/f98flash.py" --official "$STOCK" "$NEW"

@@ -73,7 +73,23 @@ FIRST = Model(  # the first F98 Pro, firmware 1.07
         ("everything else after our one call", 0x0746, 0x19400),
         ("end mark", 0x3FFFC, 0x40000),
     ], b"F98OS patch v1 for AULA-F98Pro  ")
-MODELS = (V2, FIRST)
+FIRST_120 = Model(  # the first F98 Pro, firmware 1.20: the hook and the RAM are as in the V2
+    "AULA-F98Pro 1.20", "4ACA", "eca35d5ad27c7d9092b3a2f8ea80b8c6572ea0baede7912e5dc0e8f486208c84", HOOK, HOOK_TARGET, RAM, [
+        ("vector table and start code", 0x0000, 0x015C),
+        ("start code, second part", 0x13194, 0x1348C),
+        ("start of main, up to the main loop", 0x078C, 0x07E2),
+        ("watchdog feeding in the main loop", 0x07E2, 0x07E4),
+        ("hard fault restart", 0x0998, 0x09AA),
+        ("USB interrupt", 0x0F42, 0x1042),
+        ("USB magic check and the way to the updater", 0x18EA, 0x1990),
+        ("USB data reception", 0x1990, 0x1A7A),
+        ("watchdog start", 0x12514, 0x1256E),
+        ("factory settings and settings pages", 0x7000, 0xB000),
+        ("everything else before our one call", 0x0000, 0x0804),
+        ("everything else after our one call", 0x0808, 0x19400),
+        ("end mark", 0x3FFFC, 0x40000),
+    ], b"F98OS patch v1 for F98Pro 1.20  ")
+MODELS = (V2, FIRST, FIRST_120)
 
 
 class Refused(Exception):
@@ -91,7 +107,7 @@ def model_of(stock):
     for m in MODELS:
         if m.sha256 == digest:
             return m
-    raise Refused("this is not an official image known here (F98 Pro V2 with sum 59DF, first F98 Pro with sum CAFE); "
+    raise Refused("this is not an official image known here (F98 Pro V2 with sum 59DF, first F98 Pro with sum CAFE or 4ACA); "
                   "another version needs another patch")
 
 

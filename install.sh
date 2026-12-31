@@ -47,6 +47,9 @@ if ! cmp -s "$rule" "/etc/udev/rules.d/${rule##*/}"; then
         sudo install -m644 "$rule" /etc/udev/rules.d/
         sudo udevadm control --reload
         sudo udevadm trigger --action=add --subsystem-match=hidraw
+        # the first F98 Pro with firmware 1.07, see the rule
+        sudo udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=0c45 --attr-match=idProduct=800a \
+            --attr-match=product=AULA-F98Pro --attr-match=bcdDevice=0107
         echo "If the app still says that it may not open the keyboard, unplug it and plug it back in."
     fi
 fi

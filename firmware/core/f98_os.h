@@ -12,7 +12,8 @@
 void f98_os_init(void);
 
 /* Call every 5 to 20 ms, and at once again while f98_os_busy(). Draws only what
- * has changed, and at most one strip (F98_STRIP_ROWS) per call. */
+ * has changed, and at most one strip (F98_STRIP_ROWS) per call, or in the 3D maze F98_GFX_PAIRS
+ * pairs of equal rows. */
 void f98_os_tick(void);
 bool f98_os_busy(void); /* more to draw */
 

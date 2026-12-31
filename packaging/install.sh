@@ -54,9 +54,9 @@ chmod 755 "$BIN" "$LIB/uninstall.sh"
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q "$DATA/applications" || true; fi
 
 echo "Installed. Start F98 Control from the menu, or run $BIN"
-if [ ! -e /etc/udev/rules.d/70-aula-f98pro-v2.rules ]; then
+if ! cmp -s "$LIB/70-aula-f98pro-v2.rules" /etc/udev/rules.d/70-aula-f98pro-v2.rules; then
     echo
-    echo "The keyboard also needs a permission rule, once:"
+    echo "The keyboard also needs the current permission rule, once:"
     echo "  sudo install -m644 '$LIB/70-aula-f98pro-v2.rules' /etc/udev/rules.d/"
     echo "  sudo udevadm control --reload"
     echo "Then unplug the keyboard and plug it back in."

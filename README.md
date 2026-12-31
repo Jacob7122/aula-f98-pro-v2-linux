@@ -50,8 +50,8 @@ Version 0.1.1 is not released yet. "Confirmed" means it was seen working on a re
 - **The screen takes at most 141 frames.** On a related model, the F108 Pro, longer animations are reported to overwrite the keyboard's own menu graphics for good. The app checks the limit when it prepares the data and again before sending, and the check cannot be turned off. Other tools may not check it.
 - **Do not unplug the keyboard during a screen upload.** It cannot be stopped once it starts. A still picture takes about 2 seconds, 141 frames about 5 and a half minutes. If an upload does get cut off, unplug the keyboard, plug it back in once, and send the picture again.
 - **Only two keyboards are accepted: the F98 Pro V2 and the first F98 Pro.** The V3 and other AULA models share their USB ID, so the app also checks the name (`AULA-F98Pro V2` or `AULA-F98Pro`).
-- **Support for the first F98 Pro is new and untested.** AULA's own software uses the same commands for it, but nobody has tried this app on one yet. Changing Fn shortcuts and sending pictures to the screen are turned off there, because a mistake could do lasting damage. Please open an issue saying what works.
-- **The firmware, F98 OS, runs on the V2.** There is an experimental build for the first F98 Pro (`--first`), tested only in an emulator. Never flash one version's file to the other, and never to a V3.
+- **Support for the first F98 Pro is new and little tested.** AULA's own software uses the same commands for it. Pictures and animations can be sent to its screen: its firmware (1.07 and 1.20) stores them as the V2 does, and AULA's software sets the same limit of 141 frames, and it works on the one real keyboard tried so far, with F98 OS on 1.20. Changing Fn shortcuts is turned off there, because a mistake could do lasting damage. Please open an issue saying what works.
+- **The firmware, F98 OS, runs on the V2.** There is an experimental build for the first F98 Pro (`--first`), tested in an emulator and written to one real keyboard so far. That keyboard came back on USB as firmware 1.07, but its knob and screen did not work, because 1.07 does not fit its board. AULA's 1.20, without F98 OS, brought both back. F98 OS for 1.20 (`--first-1.20`) now runs on that keyboard, the only one it has been written to. Never flash one version's file to the other, and never to a V3.
 
 ### Keyboard not detected?
 
@@ -89,6 +89,8 @@ There is no ready-made AppImage yet. `packaging/build-appimage.sh` builds one; i
 
 [The rule](packaging/70-aula-f98pro-v2.rules) gives the logged-in user access to the screen and settings interfaces of this model. It leaves out the two interfaces that carry your typing.
 
+The exception is the first F98 Pro with firmware 1.07, which F98 OS for it is built on. Linux gives its settings interface no file of its own, so the rule opens the whole USB device for that name and version. Programs you run can then also reach the interfaces that carry typing.
+
 ### Try it without a keyboard
 
 ```sh
@@ -108,9 +110,9 @@ Your profiles, macros and clips are kept. Add `--delete-data` to the first comma
 
 ![The 19 themes and Blocks, drawn by the finished firmware in the emulator](assets/screenshots/firmware-themes.png)
 
-F98 OS is an open system for the keyboard's little screen: a clock, 19 themes, a menu for the lights and the sleep time, and the games Blocks and Pong, played with the knob. It is added to AULA's own firmware, which keeps handling keys, lights and wireless.
+F98 OS is an open system for the keyboard's little screen: a clock, 19 themes, a menu for the lights and the sleep time, and the games Blocks, Pong, Breakout and a 3D maze, played with the knob. It is added to AULA's own firmware, which keeps handling keys, lights and wireless.
 
-**It runs on a real F98 Pro V2, but on only one so far, and on no first F98 Pro yet, and a bad flash can break the keyboard for good.** Read [firmware/INSTALL.md](firmware/INSTALL.md) completely before you try it. In short:
+**It runs on a real F98 Pro V2, but on only one so far. It has been written to one first F98 Pro, where the knob and the screen did not work with it. A bad flash can break the keyboard for good.** Read [firmware/INSTALL.md](firmware/INSTALL.md) completely before you try it. In short:
 
 ```sh
 firmware/flash.sh prepare   # takes AULA's firmware out of their driver and adds F98 OS

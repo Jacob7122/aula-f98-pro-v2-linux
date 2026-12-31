@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Take the keyboard's official firmware image out of AULA's Windows driver for the F98 Pro V2 or the first F98 Pro.
+"""Take the keyboard's official firmware image out of the Windows driver for the F98 Pro V2 or the first F98 Pro.
 
     python3 get_stock.py AULA-F98Pro-V2-1.0.0.0.exe stock.bin [v2]
     python3 get_stock.py AULA_F98Pro_Software.exe stock.bin [first]
+    python3 get_stock.py WOMIER_M87_Pro_Driver.exe stock.bin [first-1.20]
 
 With the last word, only the driver for that keyboard is accepted.
 The driver is only read, never run. Only the one known version for each keyboard is
@@ -17,7 +18,7 @@ import sys
 import zipfile
 from typing import NamedTuple
 
-STREAM = 843264 + 4  # the packed files inside the installer, the same place in both
+STREAM = 843264 + 4  # the packed files inside AULA's two installers
 IMAGE_SIZE = 0x40000
 
 
@@ -27,6 +28,7 @@ class Driver(NamedTuple):
     stock_sha256: str
     updater: int       # where the firmware updater lies among the unpacked files
     updater_size: int
+    stream: int = STREAM
 
 
 V2_IMAGE = 0x1B964C                            # the V2's image lies in its updater as it is
@@ -37,15 +39,18 @@ DRIVERS = {
                  "533a76eaede3c340ffab2b9b2c264ceac514514ae78fd0e48b0aff1c0461195e", 0x947A61, 2234368),
     "first": Driver("first F98 Pro", "d75ffce415aa10f291c7d26afb55e17f6a0308795b27efdabee6a38e510d5935",
                     "ba499454f6eb0ac720f846f17bc45120dfc036264bb80c2f1c13934fec8577f3", 0x394F6C, 1976832),
+    # Womier's driver for its M87 Pro also holds AULA's updater "1.20" for the first F98 Pro, built like the V2's
+    "first-1.20": Driver("first F98 Pro (firmware 1.20)", "7478decc50609d4de2a03e53910e8de8167ffcc7c823fe0bfd09fd2f44b0e52e",
+                         "eca35d5ad27c7d9092b3a2f8ea80b8c6572ea0baede7912e5dc0e8f486208c84", 0x87A1A6, 2234368, 776704 + 4),
 }
 
 
-def unpack(b, start, length):
+def unpack(b, start, length, stream=STREAM):
     """One program, as it lies in the installer"""
-    q, size = b[STREAM], int.from_bytes(b[STREAM + 1:STREAM + 5], "little")
+    q, size = b[stream], int.from_bytes(b[stream + 1:stream + 5], "little")
     z = lzma.LZMADecompressor(lzma.FORMAT_RAW, filters=[
         {"id": lzma.FILTER_LZMA1, "dict_size": size, "lc": q % 9, "lp": q // 9 % 5, "pb": q // 45}])
-    out, at, end = bytearray(), STREAM + 5, start + length
+    out, at, end = bytearray(), stream + 5, start + length
     while len(out) < end and at < len(b) and not z.eof:
         out += z.decompress(b[at:at + 262144])
         at += 262144
@@ -121,11 +126,11 @@ def extract(data, only=None):
             break
     else:
         raise ValueError("this is not a known driver (version 1.0.0.0 for the F98 Pro V2, "
-                         "or AULA_F98Pro_Software.exe for the first F98 Pro)")
+                         "AULA_F98Pro_Software.exe or WOMIER_M87_Pro_Driver.exe for the first F98 Pro)")
     if only not in (None, key):
         raise ValueError("this driver is for the %s, not for the %s" % (driver.keyboard, DRIVERS[only].keyboard))
-    updater = unfilter(unpack(data, driver.updater, driver.updater_size))
-    if key == "v2":
+    updater = unfilter(unpack(data, driver.updater, driver.updater_size, driver.stream))
+    if key != "first":
         image = bytes(updater[V2_IMAGE:V2_IMAGE + IMAGE_SIZE])
     else:
         with zipfile.ZipFile(io.BytesIO(resource(updater, RESOURCE))) as z:
@@ -136,7 +141,7 @@ def extract(data, only=None):
 
 
 def main():
-    if len(sys.argv) not in (3, 4) or sys.argv[1].startswith("-") or sys.argv[3:] not in ([], ["v2"], ["first"]):
+    if len(sys.argv) not in (3, 4) or sys.argv[1].startswith("-") or sys.argv[3:] not in ([], *([k] for k in DRIVERS)):
         sys.exit(__doc__)
     try:
         with open(sys.argv[1], "rb") as f:

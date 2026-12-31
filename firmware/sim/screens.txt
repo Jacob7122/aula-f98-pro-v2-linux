@@ -50,3 +50,16 @@ themes pong
 goto 11/1/3
 wait 300
 themes pong-two
+goto 11/2
+themes breakout-start
+tap space
+tap knobright 3
+wait 4000
+themes breakout
+goto 11/3
+themes maze-start
+tap knobpress
+wait 700
+themes maze
+tap esc
+themes maze-paused

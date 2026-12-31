@@ -68,26 +68,51 @@ void f98_gfx_dirty_none(void)
 
 bool f98_gfx_is_dirty(void) { return dirty_n != 0 || now.y0 < now.y1; }
 
-void f98_gfx_flush(void (*paint)(void))
+/* The next area, if the last one is done */
+static bool next_area(void)
 {
     if (now.y0 >= now.y1) {
         if (!dirty_n)
-            return;
+            return false;
         /* The oldest first, so that no area waits for ever. */
         now = dirty[0];
         dirty_n--;
         memmove(dirty, dirty + 1, dirty_n * sizeof dirty[0]);
     }
     stride = (int16_t)(now.x1 - now.x0);
+    clip = now;
+    return true;
+}
+
+void f98_gfx_flush(void (*paint)(void))
+{
+    if (!next_area())
+        return;
     if (stride != now_w) { /* divide once per width, not once per strip */
         now_w = stride;
         now_rows = (int16_t)((F98_W * F98_STRIP_ROWS) / stride);
     }
-    clip = now;
     clip.y1 = (int16_t)imin(now.y0 + now_rows, now.y1);
     now.y0 = clip.y1;
     paint();
     f98_hal_push(clip.x0, clip.y0, stride, (int16_t)(clip.y1 - clip.y0), strip);
+}
+
+void f98_gfx_flush_pairs(void (*paint)(void), int top)
+{
+    if (now.y0 < now.y1 ? now.y0 < top : dirty_n && dirty[0].y0 < top) {
+        f98_gfx_flush(paint);
+        return;
+    }
+    for (int n = now.y0 < now.y1 ? F98_GFX_PAIRS : 1; n && next_area() && now.y0 >= top; n--) {
+        int rows = imin(2 - ((now.y0 - top) & 1), now.y1 - now.y0);
+        clip.y1 = (int16_t)(now.y0 + 1);
+        paint();
+        if (rows == 2)
+            memcpy(strip + stride, strip, (size_t)stride * sizeof strip[0]);
+        f98_hal_push(now.x0, now.y0, stride, (int16_t)rows, strip);
+        now.y0 = (int16_t)(now.y0 + rows);
+    }
 }
 
 /* ---- Shapes -------------------------------------------------------------- */
@@ -101,6 +126,13 @@ void f98_gfx_clip_rows(int *y0, int *y1)
 {
     *y0 = clip.y0;
     *y1 = clip.y1;
+}
+
+uint16_t *f98_gfx_row(int y, int *x0, int *x1)
+{
+    *x0 = clip.x0;
+    *x1 = clip.x1;
+    return &strip[(y - clip.y0) * stride];
 }
 
 void f98_gfx_fill(int x, int y, int w, int h, uint16_t c)

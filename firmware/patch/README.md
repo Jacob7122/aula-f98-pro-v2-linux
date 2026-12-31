@@ -1,7 +1,10 @@
 # F98 OS inside the official firmware
 
 This folder adds F98 OS to your own copy of AULA's firmware for the F98 Pro V2, or for the first F98 Pro
-(`make MODEL=first`, addresses in `src/stock_first.h`; never tried on a real one). The two never mix.
+(`make MODEL=first`, addresses in `src/stock_first.h`; written to one
+real keyboard, sold with 1.25, where knob and screen did not work: 1.07 does not fit its board),
+or for its firmware 1.20 (`make MODEL=first-1.20`, addresses in `src/stock_first120.h`; works on
+that same keyboard). They never mix.
 AULA's firmware keeps doing everything it does now: keys, lights, radio, and the
 updater. F98 OS only borrows the screen and the knob when you ask it to.
 
@@ -56,7 +59,7 @@ that was empty, from 0x19400. Everything else stays byte for byte the same.
 |---|---|
 | before it opens | a few bytes in the heap of AULA's firmware, which it never uses, and less of its stack than the step we stand in front of needs |
 | when opening | the chip's reset flags (read and cleared, once); tests with interrupts off that the RAM above AULA's is there and is not the lower RAM again; if not, F98 OS stays off until the next start |
-| while open | its own RAM and stack (16 KB of RAM are enough), at most one strip of the screen per pass, and not while a key is changing |
+| while open | its own RAM and stack (16 KB of RAM are enough), at most one strip of the screen per pass (10 rows in the 3D maze), and not while a key is changing |
 
 **The knob** is read straight from its two contacts, also in the middle of drawing. AULA's
 own reader wants to see each position in four passes of the main loop in a row, which is
@@ -98,7 +101,7 @@ Tested by `tests/test_patch.py` with the real image: the same screen, reports an
 flash writes as the original until the gesture; the updater's packet reaches the jump
 to the chip's ROM before the gesture, while F98 OS is open and draws, and while our code
 hangs; restart into AULA's firmware after a hang, a crash and a stack overrun; no key
-press and no click of the knob lost or doubled in all 19 themes and in 12 minutes each of Blocks and Pong, also
+press and no click of the knob lost or doubled in all 19 themes, in 12 minutes each of Blocks and Pong and 8 minutes each of Breakout and the 3D maze, also
 with a flash twice as slow in two themes; RAM of 12, 16,
 24 and 32 KB, where missing RAM faults, repeats the lower RAM or reads 0.
 

@@ -15,7 +15,7 @@ SAN     := -fsanitize=address,undefined -fno-sanitize-recover=all -O1 -g
 SDL     := $(shell pkg-config --cflags --libs sdl2 2>/dev/null)
 dims     = -DF98_W=$(word 1,$(subst x, ,$(1))) -DF98_H=$(word 2,$(subst x, ,$(1)))
 
-.PHONY: all test shots size fonts clean
+.PHONY: all test $(SIZES:%=run-%) shots size fonts clean
 .DELETE_ON_ERROR:
 all: $(SIZES:%=$(B)/f98sim-%) $(SIZES:%=$(B)/f98headless-%)
 
@@ -32,8 +32,10 @@ $(B)/f98headless-%: $(CORE) $(SLOTS) sim/sim_hal.c sim/headless.c $(HDR) | $(B)
 $(B)/test-%: $(CORE) $(SLOTS) sim/sim_hal.c tests/test_core.c $(HDR) | $(B)
 	$(CC) $(WARN) $(SAN) -DF98_TEST $(call dims,$*) $(filter %.c,$^) -lm -o $@
 
-test: $(SIZES:%=$(B)/test-%)
-	@for t in $^; do echo "== $$t"; ./$$t || exit 1; done
+test: $(SIZES:%=run-%)
+
+$(SIZES:%=run-%): run-%: $(B)/test-%
+	@./$< > $<.log 2>&1; r=$$?; echo "== $<"; cat $<.log; exit $$r
 
 shots: $(SIZES:%=$(B)/f98headless-%)
 	@for s in $(SIZES); do mkdir -p $(B)/shots/$$s; \

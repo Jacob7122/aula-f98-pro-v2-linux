@@ -464,9 +464,6 @@ class Session(QObject):
         """Send a picture or animation to the screen. It cannot be stopped."""
         if not self.can_write:
             return False
-        if self.first:
-            self.message.emit(device.SCREEN_BLOCKED, True)
-            return False
         self.uploading = True
 
         def job(kb):            # other jobs may come first, so only the upload itself says that it runs

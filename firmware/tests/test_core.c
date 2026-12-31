@@ -432,6 +432,200 @@ static void test_pong_levels(void)
     CHECK(won[0] >= 360);
 }
 
+/* ---- Brick game ------------------------------------------------------------------- */
+
+#define FIELD (F98_H - 12 * F98_S)
+
+static int bricks_left(const f98_breakout_t *g)
+{
+    int n = 0;
+    for (int i = 0; i < F98_BREAKOUT_ROWS; i++)
+        n += count_bits(g->bricks[i]);
+    return n;
+}
+
+static void test_breakout_rules(void)
+{
+    f98_breakout_t g;
+    f98_breakout_init(&g, F98_W, FIELD, F98_S == 2 ? 6 : 4, 7);
+    CHECK(g.state == F98_BREAKOUT_SERVE && g.lives == 3 && g.level == 1 && bricks_left(&g) == 40);
+    CHECK(g.brick_x >= 0 && g.brick_x + 10 * g.brick_w - 1 <= F98_W);
+    CHECK(g.brick_y + F98_BREAKOUT_ROWS * g.brick_h < g.pad_y - 2 * g.ball);
+
+    /* The ball waits on the paddle and goes with it; the paddle stops at the sides. */
+    int32_t x = g.x, paddle = g.paddle;
+    f98_breakout_tick(&g, 100);
+    CHECK(g.x == x && g.state == F98_BREAKOUT_SERVE);
+    f98_breakout_nudge(&g, 1);
+    f98_breakout_tick(&g, 100);
+    CHECK(g.paddle > paddle && g.x - x == g.paddle - paddle);
+    f98_breakout_nudge(&g, 100);
+    for (int i = 0; i < 100; i++)
+        f98_breakout_step(&g);
+    CHECK(g.paddle == (g.w - g.pad_w) * 256);
+    f98_breakout_nudge(&g, -1); /* turns round at once */
+    f98_breakout_step(&g);
+    CHECK(g.paddle < (g.w - g.pad_w) * 256);
+    g.dir = -1;
+    for (int i = 0; i < 100; i++)
+        f98_breakout_step(&g);
+    CHECK(g.paddle == 0);
+    g.dir = 0;
+
+    /* Three lost balls end the game. */
+    for (int life = 3; life > 0; life--) {
+        CHECK(g.lives == life && g.state == F98_BREAKOUT_SERVE);
+        f98_breakout_launch(&g);
+        CHECK(g.state == F98_BREAKOUT_PLAY && g.vy < 0);
+        g.y = (g.pad_y + g.pad_h) * 256;
+        g.vy = 256;
+        for (int i = 0; i < 100 && g.state == F98_BREAKOUT_PLAY; i++)
+            f98_breakout_step(&g);
+    }
+    CHECK(g.state == F98_BREAKOUT_OVER && g.lives == 0);
+    f98_breakout_launch(&g);
+    CHECK(g.state == F98_BREAKOUT_OVER);
+
+    /* A brick gives points once and sends the ball back; the last one opens
+     * the next wall. */
+    f98_breakout_init(&g, F98_W, FIELD, F98_S == 2 ? 6 : 4, 7);
+    memset(g.bricks, 0, sizeof g.bricks);
+    g.bricks[3] = 1 << 5;
+    g.bricks[0] = 1;
+    f98_breakout_launch(&g);
+    g.vx = 0;
+    g.x = (g.brick_x + 5 * g.brick_w + 3) * 256;
+    for (int i = 0; i < 1000 && g.vy < 0; i++)
+        f98_breakout_step(&g);
+    CHECK(g.score == 30 && bricks_left(&g) == 1 && g.level == 1);
+    g.x = (g.brick_x + 3) * 256;
+    g.y = (g.brick_y + 3 * g.brick_h) * 256;
+    g.vy = -256;
+    for (int i = 0; i < 1000 && g.level == 1; i++)
+        f98_breakout_step(&g);
+    CHECK(g.score == 90 && g.level == 2 && g.state == F98_BREAKOUT_SERVE && bricks_left(&g) == 30);
+}
+
+/* A player with the knob only, who aims with an error: every wall can be
+ * cleared, the ball never leaves the field, and no game goes on without end. */
+static void test_breakout_play(void)
+{
+    int bad = 0, over = 0, levels = 0;
+    long longest = 0;
+    rnd_state = 2026;
+    for (int game = 0; game < 200; game++) {
+        f98_breakout_t g;
+        long quiet = 0;
+        int aim = 0, left = 0, rows = 0;
+        f98_breakout_init(&g, F98_W, FIELD, F98_S == 2 ? 6 : 4, rnd());
+        g.level = (uint8_t)(game % 30 + 1);
+        for (long i = 0; i < 300000 && g.state != F98_BREAKOUT_OVER; i++) {
+            if (g.state == F98_BREAKOUT_SERVE)
+                f98_breakout_launch(&g);
+            if (i % 6 == 0) {
+                if (g.vy < 0)
+                    aim = (int)(rnd() % (uint32_t)g.pad_w) - g.pad_w / 2;
+                int32_t d = g.x / 256 + aim - g.paddle / 256 - g.pad_w / 2;
+                if (!g.push && (d > F98_W / 28 || d < -F98_W / 28))
+                    f98_breakout_nudge(&g, d > 0 ? 1 : -1);
+            }
+            f98_breakout_step(&g);
+            bad += g.x < 0 || g.x > (g.w - g.ball) * 256 || g.y < 0;
+            bad += g.speed > g.brick_h * 256 * 2;
+            quiet = bricks_left(&g) == left && g.lives == rows ? quiet + 1 : 0;
+            left = bricks_left(&g);
+            rows = g.lives;
+            if (quiet > longest)
+                longest = quiet;
+        }
+        over += g.state == F98_BREAKOUT_OVER;
+        levels += g.level - (game % 30 + 1);
+    }
+    printf("   200 games: %d over, %d walls cleared, at most %ld s without a hit\n", over, levels,
+           longest * F98_BREAKOUT_STEP_MS / 1000);
+    CHECK(bad == 0);
+    CHECK(levels > (F98_S == 2 ? 100 : 30)); /* a coarse player on the small screen */
+    CHECK(longest * F98_BREAKOUT_STEP_MS < 180000);
+}
+
+/* ---- Maze ------------------------------------------------------------------------ */
+
+/* Steps from every block to the exit; -1 = no way. */
+static int maze_ways(const f98_maze_t *g, int way[F98_MAZE_BLOCKS][F98_MAZE_BLOCKS])
+{
+    uint16_t queue[F98_MAZE_BLOCKS * F98_MAZE_BLOCKS];
+    int head = 0, tail = 0;
+    memset(way, -1, sizeof(int) * F98_MAZE_BLOCKS * F98_MAZE_BLOCKS);
+    way[g->exit_y][g->exit_x] = 0;
+    queue[tail++] = (uint16_t)(g->exit_y * F98_MAZE_BLOCKS + g->exit_x);
+    while (head < tail) {
+        int x = queue[head] % F98_MAZE_BLOCKS, y = queue[head] / F98_MAZE_BLOCKS;
+        head++;
+        for (int d = 0; d < 4; d++) {
+            int nx = x + (d == 0) - (d == 2), ny = y + (d == 1) - (d == 3);
+            if (f98_maze_wall(g, nx, ny) || way[ny][nx] >= 0)
+                continue;
+            way[ny][nx] = way[y][x] + 1;
+            queue[tail++] = (uint16_t)(ny * F98_MAZE_BLOCKS + nx);
+        }
+    }
+    return tail;
+}
+
+static bool in_wall(const f98_maze_t *g) { return f98_maze_wall(g, g->x >> 8, g->y >> 8); }
+
+static void test_maze(void)
+{
+    static int way[F98_MAZE_BLOCKS][F98_MAZE_BLOCKS];
+    int bad = 0, stuck = 0;
+    for (int n = 0; n < 600; n++) {
+        f98_maze_t g;
+        int level = n % 12;
+        f98_maze_init(&g, level, rnd());
+        int cols = level < 4 ? 4 + level : 8, rows = level < 5 ? 3 + level : 8;
+        bad += g.cols != cols || g.rows != rows;
+        /* One way between any two rooms: rooms plus openings, all reached. */
+        bad += maze_ways(&g, way) != 2 * cols * rows - 1;
+        bad += way[1][1] < 2 || in_wall(&g);
+
+        /* Walk to the exit with turns and pushes only. */
+        for (int k = 0; k < 2000 && !g.done; k++) {
+            int x = g.x >> 8, y = g.y >> 8, d = 0;
+            while (f98_maze_wall(&g, x + (d == 0) - (d == 2), y + (d == 1) - (d == 3)) ||
+                   way[y + (d == 1) - (d == 3)][x + (d == 0) - (d == 2)] > way[y][x])
+                d++;
+            int t = (d - g.heading) & 3;
+            if (t)
+                f98_maze_turn(&g, t == 3 ? -1 : 1);
+            else
+                f98_maze_walk(&g);
+            do {
+                f98_maze_tick(&g, 8);
+                bad += in_wall(&g);
+            } while (!g.done && (g.left || g.turns || g.go || g.angle != g.heading * F98_MAZE_QUARTER));
+        }
+        stuck += !g.done || g.x >> 8 != g.exit_x || g.y >> 8 != g.exit_y;
+    }
+    CHECK(bad == 0);
+    CHECK(stuck == 0);
+
+    /* Any input at any time: never into a wall, and always in line. */
+    bad = 0;
+    for (int n = 0; n < 100; n++) {
+        f98_maze_t g;
+        f98_maze_init(&g, n % 8, rnd());
+        for (int i = 0; i < 4000 && !g.done; i++) {
+            if (rnd() % 8 == 0)
+                f98_maze_turn(&g, (int)(rnd() % 5) - 2);
+            if (rnd() % 8 == 0)
+                f98_maze_walk(&g);
+            f98_maze_tick(&g, (uint16_t)(rnd() % 40));
+            bad += in_wall(&g) || g.angle > 127 || ((g.x & 511) != 384 && (g.y & 511) != 384);
+        }
+    }
+    CHECK(bad == 0);
+}
+
 /* ---- Menu, settings ----------------------------------------------------------- */
 
 static void open_item(int i)
@@ -582,7 +776,7 @@ static void test_strips(void)
         sim.ms += rnd() % 12;
         unsigned long before = sim.pushes;
         f98_os_tick();
-        CHECK(sim.pushes - before <= 1);
+        CHECK(sim.pushes - before <= (f98_os_screen() == F98_SCR_PLAY && f98_play_pairs() ? F98_GFX_PAIRS : 1));
         if (n % 100 == 99) {
             while (f98_os_moving()) {
                 sim.ms += 5;
@@ -991,6 +1185,105 @@ static void test_hands(void)
     }
 }
 
+static void open_game(int line)
+{
+    open_item(11);
+    for (int i = 0; i < line; i++)
+        sim_tap(F98_IN_KNOB_RIGHT);
+    sim_tap(F98_IN_KNOB_PRESS);
+    run(300);
+}
+
+/* Both new games from the menu, with the knob only, in every theme. */
+static void test_new_games(void)
+{
+    boot();
+    open_game(2);
+    f98_breakout_t *b = f98_play_breakout();
+    CHECK(f98_os_screen() == F98_SCR_PLAY && f98_play_active() && b->state == F98_BREAKOUT_SERVE);
+    sim_tap(F98_IN_KNOB_PRESS);
+    CHECK(f98_play_active() && b->state == F98_BREAKOUT_PLAY);
+    sim_tap(F98_IN_KNOB_PRESS);
+    CHECK(!f98_play_active()); /* paused */
+    sim_tap(F98_IN_KNOB_PRESS);
+    CHECK(f98_play_active() && b->state == F98_BREAKOUT_PLAY);
+    b->lives = 1;
+    b->y = F98_H * 256;
+    run(50);
+    CHECK(!f98_play_active() && b->state == F98_BREAKOUT_OVER);
+    sim_tap(F98_IN_KNOB_PRESS); /* play again */
+    CHECK(f98_play_active() && b->state == F98_BREAKOUT_SERVE && b->lives == 3);
+    run(61000); /* nobody there */
+    CHECK(!f98_play_active());
+    run(31000);
+    CHECK(!sim.capture);
+
+    boot();
+    open_game(3);
+    f98_maze_t *m = f98_play_maze();
+    CHECK(f98_play_active() && m->cols == 4 && m->rows == 3);
+    uint8_t heading = m->heading;
+    sim_tap(F98_IN_KNOB_RIGHT);
+    run(500);
+    CHECK(m->heading == ((heading + 1) & 3));
+    sim_tap(F98_IN_KNOB_LONG);
+    CHECK(!f98_play_active());
+    sim_tap(F98_IN_KNOB_PRESS);
+    CHECK(f98_play_active() && m->cols == 4);
+    m->done = true;
+    run(20);
+    CHECK(!f98_play_active());
+    sim_tap(F98_IN_KNOB_PRESS); /* the next one is bigger */
+    CHECK(f98_play_active() && !m->done && m->cols == 5);
+    run(61000);
+    CHECK(!f98_play_active());
+    run(31000);
+    CHECK(!sim.capture);
+
+    for (int th = 0; th < f98_theme_count; th++) {
+        for (int line = 2; line < 4; line++) {
+            boot();
+            sim.set[F98_SET_THEME] = (uint8_t)th;
+            open_game(line);
+            f98_gfx_truncated = 0;
+            bool right = true;
+            for (int i = 0; i < 600 && right; i++) {
+                static const f98_input_t in[4] = {F98_IN_KNOB_LEFT, F98_IN_KNOB_RIGHT, F98_IN_KNOB_PRESS,
+                                                  F98_IN_KNOB_LONG};
+                uint32_t r = rnd() % 40;
+                if (r < 3 || (r == 3 && f98_play_active()))
+                    sim_tap(in[r]);
+                if (f98_os_screen() != F98_SCR_PLAY)
+                    open_game(line);
+                sim_tick(1 + rnd() % 40);
+                if (i % 7 == 0)
+                    right = drawn_right("new games");
+            }
+            CHECK(right);
+            /* the widest numbers and the last box */
+            boot();
+            sim.set[F98_SET_THEME] = (uint8_t)th;
+            open_game(line);
+            if (line == 2) {
+                b->score = F98_BREAKOUT_MAX_SCORE;
+                b->level = 99;
+            } else {
+                m->time_ms = 5999000;
+            }
+            run(50);
+            f98_os_repaint();
+            if (line == 2)
+                b->state = F98_BREAKOUT_OVER;
+            else
+                m->done = true;
+            run(50);
+            f98_os_repaint();
+            CHECK(!f98_play_active());
+            CHECK(f98_gfx_truncated == 0);
+        }
+    }
+}
+
 /* The home screen with the dial: small updates only, and nothing invented. */
 static void test_dual(void)
 {
@@ -1037,7 +1330,8 @@ static void test_dual(void)
     CHECK(sim.pixels > 0 && sim.pixels < 55ul * F98_W * F98_H / 100);
 }
 
-int main(void)
+/* Without arguments all tests run, otherwise those whose name has one of them in it. */
+int main(int argc, char **argv)
 {
     static const struct {
         const char *name;
@@ -1052,6 +1346,9 @@ int main(void)
         {"pong rules", test_pong_rules},
         {"pong, fast balls", test_pong_fast},
         {"pong, difficulty", test_pong_levels},
+        {"breakout rules", test_breakout_rules},
+        {"breakout, 200 games", test_breakout_play},
+        {"maze", test_maze},
         {"menu", test_menu},
         {"forgotten game", test_forgotten_game},
         {"one strip at a time", test_strips},
@@ -1061,14 +1358,21 @@ int main(void)
         {"text fits", test_text_fits},
         {"drawing cost", test_idle_cost},
         {"100,000 random inputs", test_random_input},
+        {"breakout and maze on the screen", test_new_games},
         {"calendar", test_calendar},
         {"clock hands", test_hands},
         {"dial and calendar screen", test_dual},
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
         int f = failures;
+        bool wanted = argc < 2;
+        for (int k = 1; k < argc; k++)
+            wanted |= strstr(tests[i].name, argv[k]) != 0;
+        if (!wanted)
+            continue;
         tests[i].run();
         printf("%s %s\n", failures == f ? "ok  " : "FAIL", tests[i].name);
+        fflush(stdout);
     }
     printf("%d checks, %d failed, %dx%d\n", checks, failures, F98_W, F98_H);
     return failures != 0;
