@@ -201,7 +201,7 @@ class Window(QMainWindow):
         self.banner_button.setVisible(s.status == "noperm")
         self.banner.setVisible(bool(text or welcome))
         ready = s.status == "ready"
-        self.state.setText(("Simulated keyboard" if self.demo else "F98 Pro V2 connected") + (
+        self.state.setText(("Simulated keyboard" if self.demo else f"{s.name.removeprefix('AULA ')} connected") + (
             f"\nLive: {self.live.name.text()}" if self.live.lit else "") if ready else
             "Looking…" if s.status == "searching" else "Not connected")
         restyle(self.dot, role="good" if ready else "warn")

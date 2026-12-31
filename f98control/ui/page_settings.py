@@ -15,10 +15,10 @@ from .common import Page, button, label, panel, quiet, row, scrolled
 
 RULE_NAME = "70-aula-f98pro-v2.rules"
 RULE = """\
-# AULA F98 Pro V2 on its USB cable: lets the logged-in user configure it without root.
+# AULA F98 Pro V2 and first F98 Pro on the USB cable: lets the logged-in user configure them without root.
 # Only the screen (02) and settings (03) interfaces are opened, not the two that carry typing.
 # The number in the file name must stay below 73, or uaccess has no effect.
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="800a", ATTRS{product}=="AULA-F98Pro V2", ENV{F98_CONTROL}="1"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="800a", ATTRS{product}=="AULA-F98Pro V2|AULA-F98Pro", ENV{F98_CONTROL}="1"
 SUBSYSTEM=="hidraw", ENV{F98_CONTROL}=="1", ATTRS{bInterfaceNumber}=="02|03", TAG+="uaccess"
 """
 FN_KEYS = [("Fn + Win", "Lock or unlock the Windows key"), ("Fn + left Alt", "Brightness"),
@@ -74,8 +74,8 @@ def diagnostics(session):
     else:
         paths = device.find()       # looks in sysfs and opens nothing
         if paths:
-            ok = all(os.access(p, os.R_OK | os.W_OK) for p in (paths.config, paths.screen))
-            lines.append(f"Keyboard: AULA-F98Pro V2 (0c45:800a) found, {'allowed' if ok else 'no permission'} to open")
+            ok = all(os.access(p, os.R_OK | os.W_OK) for p in paths[:2] if p)
+            lines.append(f"Keyboard: {paths.product} (0c45:800a) found, {'allowed' if ok else 'no permission'} to open")
         else:
             lines.append(f"Keyboard: not found. {device.why_missing()}")
     lines.append(f"Permission rule: {'installed' if Path('/etc/udev/rules.d', RULE_NAME).exists() else 'not installed'}")

@@ -788,6 +788,8 @@ class ScreenPage(Page):
     def upload(self):
         if not self.encoded or not self.s.can_write:
             return
+        if self.s.first:
+            return self.s.message.emit(device.SCREEN_BLOCKED, True)
         frames, delays, name = list(self.encoded), list(self.delays), self.name
         took = nice_time(device.upload_seconds(len(frames)))
         text = (f"This takes about {took} and cannot be stopped once it starts.\n\nDo not unplug the keyboard, and do not "

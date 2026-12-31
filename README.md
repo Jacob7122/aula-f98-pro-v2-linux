@@ -1,6 +1,6 @@
 # F98 Control
 
-A native Linux app for the **AULA F98 Pro V2** keyboard: lighting, keys, macros, the small screen, and two games on the key lights.
+A native Linux app for the **AULA F98 Pro V2** keyboard, with early support for the first F98 Pro: lighting, keys, macros, the small screen, and two games on the key lights.
 
 This is an unofficial hobby project. It is not made by, affiliated with or endorsed by AULA.
 
@@ -49,12 +49,14 @@ Version 0.1.0 is not released yet. "Confirmed" means it was seen working on a re
 - **Your current setup cannot be backed up.** The keyboard does not report its settings. The app shows what it sent last, not what the keyboard holds. The first time you send keys, macros or keyboard settings, they replace what is there, and the app asks before it does that.
 - **The screen takes at most 141 frames.** On a related model, the F108 Pro, longer animations are reported to overwrite the keyboard's own menu graphics for good. The app checks the limit when it prepares the data and again before sending, and the check cannot be turned off. Other tools may not check it.
 - **Do not unplug the keyboard during a screen upload.** It cannot be stopped once it starts. A still picture takes about 2 seconds, 141 frames about 5 and a half minutes. If an upload does get cut off, unplug the keyboard, plug it back in once, and send the picture again.
-- **Only the F98 Pro V2 is accepted.** The first F98 Pro, the V3 and other AULA models share its USB ID, so the app also checks the name `AULA-F98Pro V2`.
+- **Only two keyboards are accepted: the F98 Pro V2 and the first F98 Pro.** The V3 and other AULA models share their USB ID, so the app also checks the name (`AULA-F98Pro V2` or `AULA-F98Pro`).
+- **Support for the first F98 Pro is new and untested.** AULA's own software uses the same commands for it, but nobody has tried this app on one yet. Changing Fn shortcuts and sending pictures to the screen are turned off there, because a mistake could do lasting damage. Please open an issue saying what works.
+- **The firmware, F98 OS, is for the V2 only.** Never flash it to another version.
 
 ### Keyboard not detected?
 
 1. Set the switch to **wired** and use the USB cable. The 2.4 GHz receiver and Bluetooth do not work with this app.
-2. See what your keyboard calls itself. If it is not exactly `AULA-F98Pro V2`, it is a version this app does not support yet; please open an issue with that name.
+2. See what your keyboard calls itself. If it is not exactly `AULA-F98Pro V2` or `AULA-F98Pro`, it is a version this app does not support yet; please open an issue with that name.
 
    ```sh
    grep -h . /sys/bus/usb/devices/*/product

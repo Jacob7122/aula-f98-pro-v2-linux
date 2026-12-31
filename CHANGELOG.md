@@ -22,6 +22,7 @@ First version of F98 Control, for the AULA F98 Pro V2 on its USB cable. The [REA
 - `os` commands for the USB link of the unfinished QMK port (tested in simulation only).
 - Installer for one user, udev rule, and an AppImage build script.
 
+- The first F98 Pro (`AULA-F98Pro`) is accepted, untested so far. Fn shortcuts and pictures are turned off there.
 - If no keyboard is found, the app says why: another F98 version, update mode, or nothing on USB.
 - The installer applies the permission rule without replugging.
 

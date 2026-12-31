@@ -234,7 +234,13 @@ class Session(QObject):
     # ---- connection
     @property
     def fn_open(self):
-        return bool(device.FN_LAYER_PROVEN)
+        """False also for a first F98 Pro, once it is connected."""
+        return bool(device.FN_LAYER_PROVEN) and not self.first
+
+    @property
+    def first(self):
+        """The first F98 Pro, where less is allowed"""
+        return self.name == device.MODELS[device.FIRST]
 
     @property
     def can_write(self):
@@ -457,6 +463,9 @@ class Session(QObject):
     def upload(self, frames, delays, name=""):
         """Send a picture or animation to the screen. It cannot be stopped."""
         if not self.can_write:
+            return False
+        if self.first:
+            self.message.emit(device.SCREEN_BLOCKED, True)
             return False
         self.uploading = True
 

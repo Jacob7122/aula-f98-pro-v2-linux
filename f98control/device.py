@@ -28,6 +28,8 @@ LIVE_FPS = 16
 LIVE_BAD_FRAMES = 40         # one frame in 600 fails, and a write cut short elsewhere blocks frames for 2 s (32 of them)
 SETTLE_SECONDS = 2.2         # after a failed step it waits 2.0 s for the missing data and refuses everything else
 VID_PID, PRODUCT = "0003:00000C45:0000800A", "AULA-F98Pro V2"
+FIRST = "AULA-F98Pro"         # the first F98 Pro: same commands by the maker's software, never tried by us
+MODELS = {PRODUCT: "F98 Pro V2", FIRST: "F98 Pro (first version)"}
 CONFIG_USAGE, SCREEN_USAGE = b"\x06\x13\xff\x09\x01", b"\x06\x68\xff\x09\x61"
 
 BEGIN, APPLY, FINISH, ERASE_MACROS = 0x18, 0x02, 0xF0, 0x19
@@ -41,6 +43,8 @@ COMMANDS = {BEGIN: (0, 0, 0), APPLY: (0, 0, 0), FINISH: (0, 0, 0), ERASE_MACROS:
 REPLUG = "Unplug the keyboard cable, plug it back in once, then send the picture again."
 FN_BLOCKED = ("Changing Fn shortcuts is turned off, because it has not been tested on this keyboard and could erase the "
               "built-in ones for good.")
+SCREEN_BLOCKED = ("Sending pictures is turned off for the first F98 Pro, because nobody has tested it there and it could damage "
+                  "the graphics of the keyboard's own menu for good.")
 UNPLUGGED = (errno.ENODEV, errno.ENXIO, errno.EBADF, errno.ESHUTDOWN)
 
 
@@ -59,27 +63,30 @@ class Paths(NamedTuple):
     screen: str
     config_dev: str  # "major:minor", to make sure the file that is opened is the one that was found
     screen_dev: str
+    product: str = PRODUCT
 
 
 def find(sysfs="/sys/class/hidraw", dev="/dev") -> Paths | None:
-    """Looks in sysfs only; nothing is opened."""
-    found = {}
+    """Looks in sysfs only; nothing is opened. A V2 goes before a first F98 Pro, whose screen is not used and may be missing ("")."""
+    found, names = {}, {}
     for node in sorted(Path(sysfs).glob("hidraw*")):
         try:
             hid = (node / "device").resolve(strict=True)
             usb = hid.parent.parent
             if (f"HID_ID={VID_PID}" not in (hid / "uevent").read_text().upper().split()
-                    or (usb / "product").read_text().rstrip("\n") != PRODUCT):
+                    or (name := (usb / "product").read_text().rstrip("\n")) not in MODELS):
                 continue
             usage = (hid / "report_descriptor").read_bytes()[:5]
             if usage in (CONFIG_USAGE, SCREEN_USAGE):
+                names[usb] = name
                 found.setdefault(usb, {})[usage] = f"{dev}/{node.name}", (node / "dev").read_text().strip()
         except OSError:
             continue
-    for nodes in found.values():
-        if len(nodes) == 2:
-            (config, config_dev), (screen, screen_dev) = nodes[CONFIG_USAGE], nodes[SCREEN_USAGE]
-            return Paths(config, screen, config_dev, screen_dev)
+    for product in MODELS:
+        for usb, nodes in found.items():
+            if names[usb] == product and CONFIG_USAGE in nodes and (SCREEN_USAGE in nodes or product == FIRST):
+                (config, config_dev), (screen, screen_dev) = nodes[CONFIG_USAGE], nodes.get(SCREEN_USAGE, ("", ""))
+                return Paths(config, screen, config_dev, screen_dev, product)
     return None
 
 
@@ -88,7 +95,7 @@ ISSUES = "https://github.com/Jacob7122/aula-f98-pro-v2-linux/issues"
 
 def why_missing(sysfs="/sys/bus/usb/devices") -> DeviceError:
     """Why find() found nothing, as far as the USB names tell. Nothing is opened."""
-    others, boot, right = [], False, False
+    others, boot, right = [], False, ""
     for usb in sorted(Path(sysfs).glob("*")):
         try:
             usb_id = (usb / "idVendor").read_text().strip(), (usb / "idProduct").read_text().strip()
@@ -99,16 +106,16 @@ def why_missing(sysfs="/sys/bus/usb/devices") -> DeviceError:
             name = (usb / "product").read_text().rstrip("\n") if (usb / "product").exists() else ""
         except OSError:
             continue
-        if name == PRODUCT:
-            right = True
+        if name in MODELS:
+            right = name
         else:
             others.append("".join(c for c in name if c.isprintable())[:40] or "no name")
     if right:
-        return DeviceError("partial", f"The {PRODUCT} is plugged in, but Linux has not set up its settings interfaces. "
+        return DeviceError("partial", f"The {right} is plugged in, but Linux has not set up its settings interfaces. "
                            "Unplug it, wait a few seconds and plug it in again, without a USB hub.")
     if others:
         return DeviceError("model", f'Found a keyboard that calls itself "{others[0]}". This app only supports the '
-                           f'"{PRODUCT}" so far, so it leaves this one alone. Please report the name at {ISSUES}')
+                           f'"{PRODUCT}" and the first "{FIRST}" so far, so it leaves this one alone. Please report the name at {ISSUES}')
     if boot:
         return DeviceError("boot", "A keyboard is waiting in its update mode (0c45:7140), probably after a firmware "
                            "update that broke off. See firmware/INSTALL.md, \"If something goes wrong\".")
@@ -206,6 +213,7 @@ class HidrawLink(Link):
         self.paths = paths or find()
         if not self.paths:
             raise why_missing()
+        self.product = self.paths.product
         self.screen = None
         self.fd = _open(self.paths.config, self.paths.config_dev)
         self._inode = os.fstat(self.fd).st_ino
@@ -281,6 +289,16 @@ class Keyboard:
         self.link = link or HidrawLink()
         self.lock = threading.RLock()
         self._bad_frames, self._next_frame, self._settled = 0, 0.0, 0.0
+        self.product = getattr(self.link, "product", PRODUCT)
+        self.name = MODELS[self.product]
+
+    @property
+    def fn_open(self) -> bool:
+        return FN_LAYER_PROVEN and self.product == PRODUCT
+
+    @property
+    def screen_open(self) -> bool:
+        return self.product == PRODUCT
 
     def present(self) -> bool:
         return self.link.present()
@@ -435,7 +453,7 @@ class Keyboard:
         """Replaces the whole layer, "base" or "fn". Keys that are not named become default."""
         if layer not in ("base", "fn"):
             raise ValueError(f"Unknown layer {layer!r}")
-        if layer == "fn" and not FN_LAYER_PROVEN:
+        if layer == "fn" and not self.fn_open:
             raise DeviceError("protocol", FN_BLOCKED)
         self._store(BASE if layer == "base" else FN, core.encode_layer(bindings, explicit=layer == "base"))
 
@@ -451,9 +469,9 @@ class Keyboard:
 
     def apply_profile(self, profile: Profile, parts=("macros", "base", "fn", "settings", "lighting"), done=None):
         """Sends the parts in a safe order: macros go before the keys that use them. `done(part)` runs after each.
-        While FN_LAYER_PROVEN is off, an empty Fn layer is skipped and any other is refused before anything is sent."""
+        Where the Fn layer is not open, an empty Fn layer is skipped and any other is refused before anything is sent."""
         profile.check()
-        if "fn" in parts and not FN_LAYER_PROVEN:
+        if "fn" in parts and not self.fn_open:
             if any(b != core.DEFAULT for b in profile.fn.values()):
                 raise DeviceError("protocol", FN_BLOCKED)
             parts = [part for part in parts if part != "fn"]
@@ -475,6 +493,8 @@ class Keyboard:
 
     def upload_screen(self, frames: list[bytes], delays: list[int], progress=None):
         """Cannot be cancelled: a keyboard that misses pages stops responding until it is replugged."""
+        if not self.screen_open:
+            raise DeviceError("protocol", SCREEN_BLOCKED)
         data = core.encode_screen(frames, delays)
         with self._transaction():
             self.link.open_screen()

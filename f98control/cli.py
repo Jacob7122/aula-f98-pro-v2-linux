@@ -179,8 +179,8 @@ def _status(args, store):
     if device.fake_wanted():
         print("Simulated keyboard (F98_FAKE is set)")
     elif paths := device.find():
-        ok = all(os.access(p, os.R_OK | os.W_OK) for p in paths[:2])
-        print(f"{device.PRODUCT} at {paths.config} (settings) and {paths.screen} (screen)"
+        ok = all(os.access(p, os.R_OK | os.W_OK) for p in paths[:2] if p)
+        print(f"{paths.product} at {paths.config} (settings)" + (f" and {paths.screen} (screen)" if paths.screen else "")
               + ("" if ok else "\nNo permission to use it. Install the udev rule, then replug the keyboard."))
     else:
         print(device.why_missing())
@@ -226,7 +226,8 @@ def _profile(args, store):
         print(f"Added as {store.import_profile(args.file).name!r}.")
     else:
         profile, parts = store.load_profile(args.name), ["macros", "base", "settings", "lighting"]
-        if device.FN_LAYER_PROVEN:
+        found = None if device.fake_wanted() else device.find()
+        if device.FN_LAYER_PROVEN and (not found or found.product == device.PRODUCT):
             parts.append("fn")
         elif any(b != core.DEFAULT for b in profile.fn.values()):
             print("Left out the Fn shortcuts. " + device.FN_BLOCKED, file=sys.stderr)

@@ -11,7 +11,7 @@ os.environ["F98_FAKE"] = "1"  # the real keyboard is refused while this is set
 
 from f98control import core, device
 from f98control.core import Event, Lighting, Macro, Profile, Settings, combo, macro_binding
-from f98control.device import DeviceError, FakeKeyboard, FakeLink, HidrawLink, Paths, find
+from f98control.device import FIRST, DeviceError, FakeKeyboard, FakeLink, HidrawLink, Paths, find
 
 FRAME = bytes(core.FRAME_BYTES)
 CONFIG_DESC = bytes.fromhex("0613ff0901a101150026ff007508954009028102090391020a00ffb102c0")
@@ -402,9 +402,18 @@ class Sysfs(unittest.TestCase):
         self.node(10, "1-1", 3, CONFIG_DESC)
         self.assertEqual(self.find(), Paths("/fake/hidraw10", "/fake/hidraw9", "243:10", "243:9"))
 
+    def test_first_f98_pro(self):
+        self.node(3, "1-1", 3, CONFIG_DESC, FIRST)      # its screen is not used, so it may be missing
+        self.assertEqual(self.find(), Paths("/fake/hidraw3", "", "243:3", "", FIRST))
+        self.node(2, "1-1b", 2, SCREEN_DESC, FIRST)
+        self.node(4, "1-1b", 3, CONFIG_DESC, FIRST)
+        self.node(8, "1-2", 2, SCREEN_DESC)
+        self.node(9, "1-2", 3, CONFIG_DESC)
+        self.assertEqual(self.find(), Paths("/fake/hidraw9", "/fake/hidraw8", "243:9", "243:8"))    # the V2 goes first
+
     def test_others_ignored(self):
         self.assertIsNone(self.find())
-        for n, (product, ids) in enumerate((("AULA-F98Pro", "0003:00000C45:0000800A"), ("AULA-F98Pro V3", "0003:00000C45:0000800A"),
+        for n, (product, ids) in enumerate((("AULA-F98Pro ", "0003:00000C45:0000800A"), ("AULA-F98Pro V3", "0003:00000C45:0000800A"),
                                             ("AULA-F98Pro V2 ", "0003:00000C45:0000800A"), ("AULA-F98Pro V2", "0003:0000258A:0000010C"))):
             self.node(2 * n, f"2-{n}", 2, SCREEN_DESC, product, ids)
             self.node(2 * n + 1, f"2-{n}", 3, CONFIG_DESC, product, ids)
@@ -418,6 +427,28 @@ class Sysfs(unittest.TestCase):
         self.node(3, "1-2", 3, CONFIG_DESC)
         self.assertEqual(self.find().config, "/fake/hidraw3")
         (self.root / "class/hidraw9").mkdir()  # disappears while looking
+
+
+class First(unittest.TestCase):
+    """The first F98 Pro: the same commands, but no Fn layer and no pictures"""
+    def test_limits(self):
+        link = FakeLink()
+        link.product = FIRST
+        kb = device.Keyboard(link)
+        self.assertIn("first version", kb.name)
+        kb.set_lighting(core.Lighting())
+        kb.set_layer("base", {})
+        kb.set_settings(core.Settings())
+        kb.set_clock(datetime(2026, 12, 31))
+        kb.apply_profile(core.Profile())                # an empty Fn layer is left out
+        self.assertNotIn(device.FN, link.memory)
+        before = dict(link.memory)
+        with self.assertRaises(DeviceError):
+            kb.set_layer("fn", {})
+        with self.assertRaises(DeviceError):
+            kb.upload_screen([bytes(core.SCREEN_W * core.SCREEN_H * 2)], [50])
+        self.assertEqual(link.memory, before)
+        self.assertTrue(device.Keyboard(FakeLink()).screen_open and device.Keyboard(FakeLink()).fn_open)
 
 
 class Missing(unittest.TestCase):
@@ -437,13 +468,14 @@ class Missing(unittest.TestCase):
         mouse = "046d", "c53f", "USB Receiver"
         self.assertEqual(self.why().kind, "none")
         self.assertEqual(self.why(mouse, ("258a", "010c", "Gaming Keyboard")).kind, "none")
-        for name in ("AULA-F98Pro", "AULA-F98Pro V3", "AULA-F98Pro V2 "):
+        for name in ("AULA-F108Pro", "AULA-F98Pro V3", "AULA-F98Pro V2 "):
             e = self.why(mouse, ("0c45", "800a", name))
             self.assertEqual(e.kind, "model")
             self.assertIn(f'"{name}"', str(e))
         self.assertIn("no name", str(self.why(("0c45", "800a", None))))
         self.assertEqual(self.why(("0c45", "7140", None)).kind, "boot")
         self.assertEqual(self.why(("0c45", "800a", "AULA-F98Pro V3"), ("0c45", "800a", "AULA-F98Pro V2")).kind, "partial")
+        self.assertEqual(self.why(("0c45", "800a", FIRST)).kind, "partial")
         self.assertNotIn("\x1b", str(self.why(("0c45", "800a", "\x1b[31mX" + "y" * 200))))
 
 
