@@ -90,7 +90,24 @@ def find(sysfs="/sys/class/hidraw", dev="/dev") -> Paths | None:
     return None
 
 
+SEEN = "Keyboards on USB: "
 ISSUES = "https://github.com/Jacob7122/aula-f98-pro-v2-linux/issues"
+
+
+def keyboards(sysfs="/sys/bus/usb/devices") -> list[str]:
+    """Name and USB ID of everything on the USB that says it is a keyboard, for messages. Nothing is opened."""
+    seen = []
+    for usb in sorted(Path(sysfs).glob("*")):
+        try:
+            if not any((i / "bInterfaceClass").read_text().strip() == "03" and (i / "bInterfaceProtocol").read_text().strip() == "01"
+                       for i in usb.glob(f"{usb.name}:*")):
+                continue
+            usb_id = f"{(usb / 'idVendor').read_text().strip()}:{(usb / 'idProduct').read_text().strip()}"
+            name = (usb / "product").read_text() if (usb / "product").exists() else ""
+        except OSError:
+            continue
+        seen.append(f"{''.join(c for c in name if c.isprintable()).strip()[:40] or 'no name'} ({usb_id})")
+    return seen
 
 
 def why_missing(sysfs="/sys/bus/usb/devices") -> DeviceError:
@@ -119,8 +136,11 @@ def why_missing(sysfs="/sys/bus/usb/devices") -> DeviceError:
     if boot:
         return DeviceError("boot", "A keyboard is waiting in its update mode (0c45:7140), probably after a firmware "
                            "update that broke off. See firmware/INSTALL.md, \"If something goes wrong\".")
-    return DeviceError("none", f"No {PRODUCT} found. Connect it with the USB cable and set it to wired mode. "
-                       "The 2.4 GHz receiver and Bluetooth do not work with this app.")
+    seen = keyboards(sysfs)
+    return DeviceError("none", "No F98 Pro found. Connect it with a USB cable that also carries data and set its switch to wired "
+                       "mode. The 2.4 GHz receiver and Bluetooth do not work with this app. " + SEEN
+                       + (", ".join(seen[:6]) + f". If one of these is your F98 Pro, please report this line at {ISSUES}"
+                          if seen else "none. So the computer does not see it at all: try another cable or USB port."))
 
 
 # ---------------------------------------------------------------- transport

@@ -19,7 +19,7 @@ This repository holds two separate things:
 
 ## What works
 
-Version 0.1.0 is not released yet. "Confirmed" means it was seen working on a real F98 Pro V2.
+Version 0.1.1 is not released yet. "Confirmed" means it was seen working on a real F98 Pro V2.
 
 | Feature | Status |
 | --- | --- |
@@ -62,7 +62,7 @@ Version 0.1.0 is not released yet. "Confirmed" means it was seen working on a re
    grep -h . /sys/bus/usb/devices/*/product
    ```
 3. If the name is right, run `./install.sh` again and say yes to the permission rule, then replug the keyboard.
-4. Still nothing: open an issue with the text from Settings > Diagnostics.
+4. Still nothing: open an issue with the text from Settings > Diagnostics. From version 0.1.1 on it lists the keyboards your computer sees. An older version? Close F98 Control (also in the tray), then run `git pull && ./install.sh`.
 - **The app has no reset or firmware commands.** Flashing is a separate script. The driver refuses to send anything outside a short list of known commands.
 
 AULA has not published the protocol. Use this at your own risk.

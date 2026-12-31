@@ -75,7 +75,7 @@ class Cli(unittest.TestCase):
 
     def test_status_without_keyboard(self):
         with mock.patch.object(device, "fake_wanted", lambda: False), mock.patch.object(device, "find", lambda: None):
-            self.assertIn("No AULA-F98Pro V2", self.run_cli("status", code=1))
+            self.assertIn("No F98 Pro found", self.run_cli("status", code=1))
 
     def test_settings_keep_the_rest_and_ask_once(self):
         self.assertIn("cannot be read", self.run_cli("sleep", "30", code=1))

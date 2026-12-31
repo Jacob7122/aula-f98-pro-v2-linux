@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (unreleased)
+
+- If no F98 Pro is found, the app lists the names and USB IDs of the keyboards it sees.
+
 ## 0.1.0 (unreleased)
 
 First version of F98 Control, for the AULA F98 Pro V2 on its USB cable. The [README](README.md#what-works) says what has been confirmed on a real keyboard.

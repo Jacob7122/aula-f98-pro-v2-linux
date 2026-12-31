@@ -25,7 +25,7 @@ from .worker import Worker
 APP = "F98 Control"
 BANNERS = {
     "searching": "Looking for the keyboard…",
-    "none": "No keyboard found. Connect the AULA F98 Pro V2 with its USB cable and set it to wired mode. You can still edit "
+    "none": "No keyboard found. Connect the F98 Pro with its USB cable and set it to wired mode. You can still edit "
             "everything here.",
     "noperm": "The keyboard is connected, but this app may not open it yet.",
     "busy": "Another program is using the keyboard. Close it, and this app connects by itself.",
@@ -193,7 +193,7 @@ class Window(QMainWindow):
         self.redo.setEnabled(s.can_redo)
         self.revert.setEnabled(bool(changes))
         self.apply_b.setEnabled(bool(changes) and s.can_write)
-        text = "" if s.status == "ready" else s.detail if s.status in EXPLAINED else (
+        text = "" if s.status == "ready" else s.detail if s.status in EXPLAINED or device.SEEN in s.detail else (
             BANNERS.get(s.status) or f"The keyboard does not answer. {s.detail}")
         welcome = not text and s.settings["welcome"]
         self.banner_text.setText(WELCOME if welcome else text)

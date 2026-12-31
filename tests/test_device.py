@@ -476,7 +476,25 @@ class Missing(unittest.TestCase):
         self.assertEqual(self.why(("0c45", "7140", None)).kind, "boot")
         self.assertEqual(self.why(("0c45", "800a", "AULA-F98Pro V3"), ("0c45", "800a", "AULA-F98Pro V2")).kind, "partial")
         self.assertEqual(self.why(("0c45", "800a", FIRST)).kind, "partial")
+        self.assertIn("does not see it at all", str(self.why()))
         self.assertNotIn("\x1b", str(self.why(("0c45", "800a", "\x1b[31mX" + "y" * 200))))
+
+
+class Seen(unittest.TestCase):
+    def test_lists_only_keyboards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for n, (usb_id, name, protocol) in enumerate((("258a:010c", "Gaming\x1b Keyboard ", "01"), ("046d:c077", "Mouse", "02"),
+                                                          ("1234:5678", None, "01"))):
+                d = Path(tmp, f"1-{n}")
+                (d / f"1-{n}:1.0").mkdir(parents=True)
+                (d / "idVendor").write_text(usb_id[:4] + "\n"), (d / "idProduct").write_text(usb_id[5:] + "\n")
+                if name:
+                    (d / "product").write_text(name + "\n")
+                (d / f"1-{n}:1.0/bInterfaceClass").write_text("03\n"), (d / f"1-{n}:1.0/bInterfaceProtocol").write_text(protocol + "\n")
+            self.assertEqual(device.keyboards(tmp), ["Gaming Keyboard (258a:010c)", "no name (1234:5678)"])
+            e = device.why_missing(tmp)
+            self.assertEqual(e.kind, "none")
+            self.assertIn("258a:010c", str(e))
 
 
 class Hidraw(unittest.TestCase):
