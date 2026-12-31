@@ -303,6 +303,18 @@ class Before(Case):
         self.assertEqual(f.sent, [])
         self.assertIn(text, self.text)
 
+    def test_first_with_125_only_when_asked(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as root:
+            f = Fake(root)
+            f.unplug()
+            f.plug(product=dv.FIRST, version="0125")
+            with self.assertRaisesRegex(dv.Problem, "firmware 1.25"):
+                dv.pick(**f.roots)
+            self.assertEqual(dv.pick(True, **f.roots).version, "0125")
+            visit = dv.Visit(dv.pick(True, **f.roots), lambda text: None, dv.Port, f.now, f.sleep, **f.roots)
+            visit.sum = 0x1234
+            self.assertIn("nothing to compare", "\n".join(dv.judge(visit)[0]))
+
     def test_other_model_version_interface(self):
         for change in (dict(product="AULA F75Max"), dict(version="0110"), dict(product=""),
                        dict(descriptor=dv.DESCRIPTOR + b"\0")):

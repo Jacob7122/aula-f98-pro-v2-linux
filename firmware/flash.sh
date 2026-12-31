@@ -38,6 +38,8 @@ Usage: firmware/flash.sh STEP            for the F98 Pro V2
   check                 ask the keyboard's chip who it is; writes nothing
   flash                 write F98 OS to the keyboard
   restore               write AULA's original firmware back
+  downgrade             only with --first: replace AULA's firmware 1.25 by 1.07, which F98 OS
+                        needs. There is no way back to 1.25
   rescue                the same for a keyboard stuck after a broken-off flash
 
 Files are kept in $WORK
@@ -90,7 +92,11 @@ plan)
     ;;
 check)
     mkdir -p "$WORK"
-    root "$HERE/tools/dry_visit.py"
+    if [ "$MODEL" = first ]; then
+        root "$HERE/tools/dry_visit.py" --from-125
+    else
+        root "$HERE/tools/dry_visit.py"
+    fi
     ;;
 flash)
     need "$NEW"
@@ -104,6 +110,11 @@ flash)
 restore)
     need "$STOCK"
     root "$HERE/tools/f98flash.py" --official "$STOCK"
+    ;;
+downgrade)
+    [ "$MODEL" = first ] || { echo "This is only for the first F98 Pro: '$0 --first downgrade'." >&2; exit 2; }
+    need "$STOCK"
+    root "$HERE/tools/f98flash.py" --official "$STOCK" --from-125
     ;;
 rescue)
     need "$STOCK"

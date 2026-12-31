@@ -33,6 +33,7 @@ lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice
 | --- | --- | --- |
 | `AULA-F98Pro V2` | 1.01 | follow the steps below |
 | `AULA-F98Pro`, nothing after it | 1.07 | read [The first F98 Pro](#the-first-f98-pro-experimental) |
+| `AULA-F98Pro`, nothing after it | 1.25 | F98 OS does not run on it; read [Firmware 1.25](#firmware-125-very-risky) |
 | `AULA-F98Pro V3`, or anything else | any | not supported, stop here |
 
 A known name with another version number is not supported either.
@@ -135,6 +136,26 @@ If a flash stopped with an error, leave the cable in and run this from the other
 ```sh
 firmware/flash.sh --first rescue
 ```
+
+### Firmware 1.25 (VERY RISKY)
+
+F98 OS needs firmware 1.07. `downgrade` replaces 1.25 by AULA's own 1.07. **We advise against it:**
+
+- **There is no way back.** We have no copy of 1.25, and it cannot be read out of your keyboard.
+- **Nobody has tried it.** A keyboard sold with 1.25 may have other parts inside. Then 1.07 can leave keys,
+  knob, screen or wireless dead, or the whole keyboard, for good.
+- You do not need it for the app: F98 Control does not look at the firmware version.
+
+First ask AULA for the 1.25 updater and keep it. If you still want to go on:
+
+```sh
+firmware/flash.sh --first prepare
+firmware/flash.sh --first check        # writes nothing; go on only after GO ON
+firmware/flash.sh --first downgrade    # writes AULA's 1.07
+```
+
+Then test keys, knob, screen, lights and wireless. Only if all of them work, go on with `flash`. If it broke
+off, use `--first rescue`.
 
 **Please tell us how it went**, good or bad, on the
 [issues page](https://github.com/Jacob7122/aula-f98-pro-v2-linux/issues). Write down the name and version

@@ -149,7 +149,7 @@ def same_version(board, stock, sys_root="/sys", **_):
     if board.product != stock.product:
         raise Problem(f'This keyboard is "{board.product}", but the image is for "{stock.product}". '
                       "The wrong one can break it for good.")
-    if stock.product == dv.FIRST:
+    if stock.product == dv.FIRST and (board.product, board.version) != dv.NEWER:  # that one describes itself in its own way
         try:
             told = Path(sys_root, "bus/usb/devices", board.port, "descriptors").read_bytes()
         except OSError:
@@ -745,11 +745,11 @@ class Awake:
         self.child.wait()
 
 
-def find(rescue, **roots):
+def find(rescue, newer=False, **roots):
     if not rescue:
         if dv.boards(BOOT_ID, **roots):
             raise Problem(f"A device waits in its bootloader ({BOOT_ID}). If it is your F98 Pro, use --rescue.")
-        return dv.pick(**roots)
+        return dv.pick(newer, **roots)
     waiting, normal = dv.boards(BOOT_ID, **roots), dv.boards(STOCK_ID, **roots)  # both give no name if in the ROM
     if len(waiting) + len(normal) != 1:
         raise Problem(f"{len(waiting)} devices with the ID {BOOT_ID} and {len(normal)} with {STOCK_ID} found. "
@@ -860,6 +860,8 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
     parser.add_argument("--official", required=True, metavar="FILE", help="your copy of the official image, always needed")
     parser.add_argument("image", nargs="?", help="an image made by f98patch.py; without it the official one is written")
     parser.add_argument("--rescue", action="store_true", help="the keyboard waits in its bootloader; official image only")
+    parser.add_argument("--from-125", action="store_true",
+                        help="put the official 1.07 on a first F98 Pro that has 1.25; there is no way back")
     parser.add_argument("--plan", action="store_true", help="show everything, open and send nothing")
     args = parser.parse_args(argv)
     lock, say = None, None
@@ -867,6 +869,8 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
         if args.rescue and args.image:
             raise Problem("--rescue writes only the official image.")
         stock = official(load(args.official))
+        if args.from_125 and (args.image or args.rescue or stock.product != dv.FIRST):
+            raise Problem("--from-125 writes only the official image of the first F98 Pro.")
         image = patched(load(args.image), stock) if args.image else stock
         word = f"RESCUE {image.sum:04X}" if args.rescue else \
             f"PATCHED {image.sha[:8].upper()}" if args.image else f"OFFICIAL {image.sum:04X}"
@@ -875,7 +879,9 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
             raise Problem(f"An earlier flash was not finished ({mark.path}), so the memory may hold damaged firmware.\n"
                           "Leave the cable in and use --rescue. Do not start dry_visit.py either: it would start that "
                           "firmware.")
-        board = find(args.rescue, **roots)
+        board = find(args.rescue, args.from_125, **roots)
+        if args.from_125 and (board.product, board.version) != dv.NEWER:
+            raise Problem("This keyboard does not have firmware 1.25, so it does not need this step.")
         same_version(board, stock, **roots)
         first = stock.product == dv.FIRST
         noted = mark.product()
@@ -883,6 +889,8 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
             raise Problem(f'The flash that broke off was for "{noted}", but this image is for "{stock.product}". Use the other one.')
         if first:
             word = "FIRST " + word
+        if args.from_125:
+            word = "NO WAY BACK " + word
         if not board.product:
             word += " NO NAME"
         sys_root = roots.get("sys_root", "/sys")
@@ -894,6 +902,10 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
         if first:
             print("\nFIRST F98 PRO: NOBODY HAS DONE THIS ON A REAL ONE YET. It was tested in an emulator only.\n"
                   "It can break the keyboard for good. Go on only if you accept that.")
+        if args.from_125:
+            print("\nFROM 1.25 TO 1.07: THERE IS NO WAY BACK. Nobody has a copy of 1.25, and yours cannot be read out.\n"
+                  "A keyboard sold with 1.25 may have other parts inside. Then 1.07 can leave the keys, the knob, the screen\n"
+                  "or the wireless dead, or the whole keyboard, for good.")
         if args.plan:
             print("\nOnly the plan was shown. Nothing was opened or sent.")
             return 2
