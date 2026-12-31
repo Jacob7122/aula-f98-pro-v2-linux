@@ -125,6 +125,8 @@ class Board(base.Fake):
             self.state = "app"
             if bytes(self.memory) in (FIRST, FIRST_PATCHED):
                 self.names["version"] = "0107"
+            elif bytes(self.memory) in (STOCK, PATCHED):
+                self.names.pop("version", None)
             self.plug()
         else:
             self.state = "DEAD"  # damaged firmware with the mark: only the BOOT pads help
@@ -870,38 +872,37 @@ class FirstVersion(Case):
         other[60] ^= 1
         for told in (bytes(other), b"", DEVICE):
             self.refused(self.first(told=told), "first")
-        self.refused(self.first(version="0108"), "first")
 
-    def test_from_125(self):
-        old = bytes(FIRST[:0x100]) + b"another firmware" + bytes(FIRST[0x110:])
-        def newer(**kw):
+    def test_other_firmware_versions(self):
+        def other(official, **kw):
+            old = bytes(official[:0x100]) + b"another firmware" + bytes(official[0x110:])
             f = self.first(told=b"other", **{"version": "0125", **kw})
             f.memory[:] = old
             f.good.add(old)
             return f
-        f = newer()
-        self.assertEqual(self.go(f, "first", "--from-125"), 0)
-        self.written(f, FIRST)
-        self.assertIn("NO WAY BACK FIRST OFFICIAL", self.text)
-        self.refused(newer(), "first")
-        self.assertIn("firmware 1.25", self.text)
-        self.refused(newer(), "first", str(self.root / "first-patched"))
-        f = newer()
-        self.assertEqual(self.go(f, "first", "--from-125", str(self.root / "first-patched")), 0)
-        self.written(f, FIRST_PATCHED)
-        self.assertIn("NO WAY BACK FIRST PATCHED", self.text)
-        self.refused(newer(), "first", "--from-125", "--rescue")
-        self.refused(newer(), "first", "--from-125", "--plan")
-        self.refused(newer(), "stock", "--from-125")
-        self.refused(newer(product="AULA-F98Pro V3"), "first", "--from-125")
-        self.refused(newer(product=dv.PRODUCT), "first", "--from-125")
-        self.refused(newer(version="0126"), "first", "--from-125")
-        self.refused(self.first(), "first", "--from-125")
-        f = newer()
-        self.assertEqual(self.go(f, "first", "--from-125", word="FIRST OFFICIAL CAFE"), 2)
+        v2 = {"product": dv.PRODUCT, "version": "0110"}
+        for argv, image in (((), FIRST), ((str(self.root / "first-patched"),), FIRST_PATCHED)):
+            for version in ("0125", "0108"):
+                f = other(FIRST, version=version)
+                self.assertEqual(self.go(f, "first", *argv), 0)
+                self.written(f, image)
+                self.assertIn(f"FIRMWARE {version} IS REPLACED BY 0107: THERE IS NO WAY BACK", self.text)
+                self.assertIn("type: NO WAY BACK FIRST ", self.text)
+        for argv, image in (((), STOCK), ((self.patched(),), PATCHED)):
+            f = other(STOCK, **v2)
+            self.assertEqual(self.go(f, "stock", *argv), 0)
+            self.written(f, image)
+            self.assertIn("type: NO WAY BACK ", self.text)
+        self.refused(other(FIRST), "first", "--plan")
+        self.refused(other(FIRST), "stock")
+        self.refused(other(STOCK, **v2), "first")
+        self.refused(other(FIRST, product="AULA-F98Pro V3"), "first")
+        self.refused(other(STOCK, product="AULA-F98Pro V3"), "stock")
+        f = other(FIRST)
+        self.assertEqual(self.go(f, "first", word="FIRST OFFICIAL CAFE"), 2)
         self.assertEqual(f.sent, [])
-        f = newer(kind=6)
-        self.assertNotEqual(self.go(f, "first", "--from-125"), 0)
+        f = other(FIRST, kind=6)
+        self.assertNotEqual(self.go(f, "first"), 0)
         self.assertNotIn(fl.ERASE, f.sent)
 
     def test_the_v2_word_is_not_enough(self):

@@ -12,8 +12,9 @@ AULA's updater stay AULA's code.
 - **It has been flashed on one keyboard so far.** Three earlier builds ran on that F98 Pro V2. The build
   in this repository changes only when the screen opens by itself, and has passed its tests in an
   emulator, but has not been on a keyboard yet.
-- **Only two keyboards:** the AULA F98 Pro V2 with firmware 1.01, and, as an experiment, the first
-  F98 Pro with firmware 1.07. The V3 is not supported. The tools check the USB ID, the name, the version
+- **Only two keyboards:** the AULA F98 Pro V2, made for firmware 1.01, and, as an experiment, the first
+  F98 Pro, made for 1.07. Another version number is accepted at your own risk, see [below](#another-firmware-version-very-risky).
+  The V3 is not supported. The tools check the USB ID, the name
   and the chip, and stop at anything else. Do not change them to accept another model.
 - **Never use one version's file on the other.** It can break the keyboard for good.
 - **A flash erases your settings:** lights, changed keys, macros, and perhaps the pairing with the
@@ -33,10 +34,8 @@ lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice
 | --- | --- | --- |
 | `AULA-F98Pro V2` | 1.01 | follow the steps below |
 | `AULA-F98Pro`, nothing after it | 1.07 | read [The first F98 Pro](#the-first-f98-pro-experimental) |
-| `AULA-F98Pro`, nothing after it | 1.25 | experimental, no way back; read [Firmware 1.25](#firmware-125-very-risky) |
+| one of these two names | another, such as 1.25 | no way back; read [Another firmware version](#another-firmware-version-very-risky) |
 | `AULA-F98Pro V3`, or anything else | any | not supported, stop here |
-
-A known name with another version number is not supported either.
 
 ## What you need
 
@@ -137,28 +136,28 @@ If a flash stopped with an error, leave the cable in and run this from the other
 firmware/flash.sh --first rescue
 ```
 
-### Firmware 1.25 (VERY RISKY)
+### Another firmware version (VERY RISKY)
 
-F98 OS is built on firmware 1.07. On a keyboard with 1.25, `flash` replaces 1.25 by 1.07 with F98 OS in one
-go, and `downgrade` by AULA's own 1.07 without F98 OS. **We advise against both:**
+F98 OS is built on AULA's 1.01 for the V2 and 1.07 for the first F98 Pro. If yours has another version, such
+as 1.25, `flash` replaces it by that one with F98 OS. **We advise against it:**
 
-- **There is no way back.** We have no copy of 1.25, and it cannot be read out of your keyboard.
-- **Nobody has tried it.** A keyboard sold with 1.25 may have other parts inside. Then 1.07 can leave keys,
-  knob, screen or wireless dead, or the whole keyboard, for good.
+- **There is no way back.** We have no copy of your version, and it cannot be read out of your keyboard.
+- **Nobody has tried it.** A keyboard sold with another version may have other parts inside. Then this can
+  leave keys, knob, screen or wireless dead, or the whole keyboard, for good.
 - You do not need it for the app: F98 Control does not look at the firmware version.
 
-First ask AULA for the 1.25 updater and keep it. If you still want to go on:
+First ask AULA for the updater of your version and keep it. If you still want to go on (leave out `--first`
+for a V2):
 
 ```sh
 firmware/flash.sh --first prepare
 firmware/flash.sh --first check        # writes nothing; go on only after GO ON
-firmware/flash.sh --first downgrade    # writes AULA's 1.07
-firmware/flash.sh --first flash        # writes 1.07 with F98 OS
+firmware/flash.sh --first downgrade    # advised: AULA's own firmware first, without F98 OS
+firmware/flash.sh --first flash        # writes F98 OS
 ```
 
-`flash` also works without `downgrade`. With it, you can test keys, knob, screen, lights and wireless on
-AULA's 1.07 first, and leave F98 OS out if something does not work. If it broke
-off, use `--first rescue`.
+After `downgrade`, test keys, knob, screen, lights and wireless, and leave F98 OS out if something does not
+work. If a flash broke off, use `rescue`.
 
 **Please tell us how it went**, good or bad, on the
 [issues page](https://github.com/Jacob7122/aula-f98-pro-v2-linux/issues). Write down the name and version

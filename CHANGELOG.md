@@ -2,7 +2,7 @@
 
 ## 0.1.1 (unreleased)
 
-- Firmware: `firmware/flash.sh --first downgrade` puts AULA's 1.07 on a first F98 Pro with 1.25. `--first flash` also accepts 1.25 and replaces it by 1.07 with F98 OS. Untested on a real keyboard, and there is no way back.
+- Firmware: the flash tool accepts any firmware version of the first F98 Pro and the V2, and replaces it by 1.07 or 1.01. Untested on a real keyboard, and there is no way back. Other models, such as the V3, are still refused.
 - If no F98 Pro is found, the app lists the names and USB IDs of the keyboards it sees.
 
 ## 0.1.0 (unreleased)

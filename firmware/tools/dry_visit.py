@@ -32,7 +32,6 @@ STOCK_ID, BOOT_ID, VERSION, PRODUCT = "0c45:800a", "0c45:7140", "0101", "AULA-F9
 # The first F98 Pro, with the firmware found in AULA's software for it. Nobody has tried it on a real one.
 FIRST_VERSION, FIRST = "0107", "AULA-F98Pro"
 KNOWN = {(PRODUCT, VERSION): 0x59DF, (FIRST, FIRST_VERSION): 0xCAFE}  # and the sums of the official images
-NEWER = FIRST, "0125"  # seen by an owner; its firmware is not known to us, so there is no way back to it
 INTERFACE = "03"
 # Vendor page FF13, 64 byte input, output and feature report, no report numbers. Read from the keyboard.
 DESCRIPTOR = bytes.fromhex("0613ff0901a101150026ff007508954009028102090391020a00ffb102c0")
@@ -114,8 +113,9 @@ def boards(usb_id, sys_root="/sys", dev_root="/dev"):
     return found
 
 
-def is_ours(board, newer=False):
-    return (board.product, board.version) in KNOWN or newer and (board.product, board.version) == NEWER
+def is_ours(board):
+    """One of the two versions whose official image we have"""
+    return (board.product, board.version) in KNOWN
 
 
 def control_node(board):
@@ -123,8 +123,8 @@ def control_node(board):
     return fit[0] if len(fit) == 1 else None
 
 
-def pick(newer=False, **roots):
-    """The one keyboard, or a Problem. `newer` also lets in the first F98 Pro with firmware 1.25."""
+def pick(**roots):
+    """The one keyboard, or a Problem. The name must be right; any firmware version is let in."""
     if boards(BOOT_ID, **roots):
         raise Problem(f"A device is already waiting in a bootloader ({BOOT_ID}). This tool only starts from a "
                       "working keyboard.")
@@ -134,11 +134,9 @@ def pick(newer=False, **roots):
     if len(found) > 1:
         raise Problem(f"{len(found)} keyboards with the ID {STOCK_ID} found. Unplug all but the F98 Pro.")
     board = found[0]
-    if not newer and (board.product, board.version) == NEWER:
-        raise Problem("This first F98 Pro has firmware 1.25, which needs --from-125 (flash.sh --first adds it). See \"Firmware 1.25\" in INSTALL.md.")
-    if not is_ours(board, newer):
-        raise Problem(f'This is "{board.product}", version {board.version or "?"}, not "{PRODUCT}", version '
-                      f'{VERSION}, or "{FIRST}", version {FIRST_VERSION}. Many models share the ID.')
+    if board.product not in (PRODUCT, FIRST):
+        raise Problem(f'This is "{board.product}", version {board.version or "?"}, not "{PRODUCT}" or "{FIRST}". '
+                      "Many models share the ID.")
     if not control_node(board):
         raise Problem(f"Interface {INTERFACE} does not look as expected (64 byte feature report, no number).")
     return board
@@ -432,10 +430,9 @@ def show_plan(board, others):
 def main(argv=None, ask=input, port_type=Port, now=time.monotonic, sleep=time.sleep, proc="/proc", folder=".", **roots):
     parser = argparse.ArgumentParser(description="Dry visit to the bootloader of an AULA F98 Pro V2. Writes nothing to it.")
     parser.add_argument("--plan", action="store_true", help="show everything, open and send nothing")
-    parser.add_argument("--from-125", action="store_true", help="also visit a first F98 Pro with firmware 1.25")
     args = parser.parse_args(argv)
     try:
-        board = pick(args.from_125, **roots)
+        board = pick(**roots)
         others = other_programs(board, proc)
         show_plan(board, others)
         if args.plan:
