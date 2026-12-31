@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=F98 Control
+GenericName=Keyboard settings
+Comment=Lighting, keys, macros and screen for the AULA F98 Pro V2 keyboard
+Exec=@BIN@
+Icon=f98-control
+Terminal=false
+Categories=Settings;HardwareSettings;
+Keywords=keyboard;rgb;macro;remap;gif;aula;
+StartupWMClass=f98-control

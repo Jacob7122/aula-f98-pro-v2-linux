@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+/build/
+/dist/
+firmware/**/build/
+/out/
+
+# Never publish: AULA's firmware and files made from it, and logs
+*.bin
+*.exe
+f98flash-*.txt
+dry-visit-*.txt

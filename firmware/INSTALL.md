@@ -1,0 +1,109 @@
+# Installing F98 OS on the keyboard
+
+F98 OS adds a new system for the small screen to AULA's own firmware: a clock, 19 themes, a menu for
+the lights, and the games Blocks and Pong, all worked with the knob. Keys, lights, wireless and
+AULA's updater stay AULA's code.
+
+## Read this before you start
+
+- **This can break your keyboard.** If a flash finishes but the keyboard no longer starts, USB cannot
+  save it: the case has to be opened, and even that may not help. You do this at your own risk, and it
+  may cost you the warranty.
+- **It has been flashed on one keyboard so far.** Three earlier builds ran on that F98 Pro V2. The build
+  in this repository changes only when the screen opens by itself, and has passed its tests in an
+  emulator, but has not been on a keyboard yet.
+- **Only the AULA F98 Pro V2** with firmware 1.01. The tools check the USB ID, the name, the version and
+  the chip, and stop at anything else. Do not change them to accept another model.
+- **A flash erases your settings:** lights, changed keys, macros, and perhaps the pairing with the
+  2.4 GHz receiver.
+- Bluetooth, 2.4 GHz and sleep have not been tried with F98 OS.
+
+Check your model and version:
+
+```sh
+grep -H . /sys/bus/usb/devices/*/product | grep AULA     # must say AULA-F98Pro V2
+lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice       # must say 1.01
+```
+
+## What you need
+
+- Linux, Python 3.11 or newer, `curl`, `sudo`
+- **a second keyboard**, plugged in and working, in case this one stays dead for a while
+- the switch on **wired**, the cable straight in the computer (no hub), a charged battery
+- F98 Control, OpenRGB, and all Wine programs closed: they hold the keyboard open
+
+## Steps
+
+**1. Prepare the firmware.** AULA's firmware belongs to AULA, so it is not in this repository. This step
+downloads their Windows driver from their own server, takes the firmware out without running anything,
+checks it, and adds F98 OS to it. If you already have the driver, add its path.
+
+```sh
+firmware/flash.sh prepare
+```
+
+**2. Check the chip.** This visits the chip's bootloader, asks who it is, and leaves again. It cannot
+write. Go on only if it ends with `GO ON` and keys, knob and screen still work.
+
+```sh
+firmware/flash.sh check
+```
+
+**3. Flash.** Type the words it asks for. Then **take your hands off every keyboard and leave the cable
+in** until it says `DONE`. It takes about a minute, or up to 15 if it has to try again.
+
+```sh
+firmware/flash.sh flash
+```
+
+`firmware/flash.sh plan` shows beforehand what would be sent.
+
+## Using it
+
+The new screen opens by itself: about 10 seconds after a flash, about 1.5 seconds after plugging in.
+
+| What | How |
+| --- | --- |
+| Open or close it | hold **Fn + left Ctrl** for 1.5 seconds (from 10 seconds after the start) |
+| Volume | turn the knob on the clock |
+| Menu | push the knob; turn to move, push to choose, hold to go back |
+| AULA's own menu | Fn + knob |
+| Keep it off until the next start | hold Esc while the keyboard starts |
+
+Themes, lights, sleep time and best scores are saved about 2 seconds after the last key press. **Do not
+unplug the keyboard within 5 seconds of changing the lights or the sleep time.**
+
+The entries for screen brightness and Mac/Windows do nothing yet.
+
+## Going back
+
+Close F98 OS first (hold Fn + left Ctrl). This writes AULA's original firmware:
+
+```sh
+firmware/flash.sh restore
+```
+
+## If something goes wrong
+
+- **The flash stopped with an error:** leave the cable in and run `firmware/flash.sh rescue` from the
+  other keyboard. Do not run `check` in between: it could start half-written firmware.
+- **"In the way":** close the program it names and start again. Nothing was sent.
+- **The new screen does not open by itself:** hold Fn + left Ctrl. After two bad starts in a row it stays
+  closed on purpose.
+- **The keyboard stays dead and `rescue` finds nothing:** see section 5 of
+  [FLASHING-PLAN.md](FLASHING-PLAN.md).
+
+Please open an issue with the log file; the tool prints where it is. Look through it first, and take out
+anything you do not want to share. Do not attach firmware files: they are AULA's.
+
+## Building it yourself
+
+`patch/prebuilt/f98os-auto.elf` holds only this project's code, built from `core/` and `patch/src/`. To
+build your own, with `clang` and `lld`:
+
+```sh
+make -C firmware/patch OUT=$PWD/out
+F98_ELF=$PWD/out/build/f98os-auto.elf firmware/flash.sh prepare
+```
+
+How it works, and what was tested: [patch/README.md](patch/README.md).

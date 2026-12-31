@@ -1,0 +1,5 @@
+# AULA F98 Pro V2 on its USB cable: lets the logged-in user configure it without root.
+# Only the screen (02) and settings (03) interfaces are opened, not the two that carry typing.
+# The number in the file name must stay below 73, or uaccess has no effect.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="800a", ATTRS{product}=="AULA-F98Pro V2", ENV{F98_CONTROL}="1"
+SUBSYSTEM=="hidraw", ENV{F98_CONTROL}=="1", ATTRS{bInterfaceNumber}=="02|03", TAG+="uaccess"

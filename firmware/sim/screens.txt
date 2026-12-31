@@ -1,0 +1,52 @@
+# Every screen in every theme. Run with: make shots
+themes home
+status conn 2
+status battery 12
+status locks 7
+set 10 1
+status hour 9
+themes home-low
+status valid 0
+status battery 100
+status charging 1
+themes home-noclock
+status valid 1
+status battery 86
+set 10 0
+tap knoblong
+wait 300
+themes menu
+tap down 9
+themes menu-scrolled
+goto 0
+themes effect
+goto 1
+themes colour
+goto 2
+themes brightness
+goto 4
+themes direction
+goto 5
+themes theme
+goto 8
+themes slot
+goto 11
+themes games
+goto 11/1
+themes pongmode
+goto 12
+themes about
+goto 13
+themes reset
+tap esc
+goto 11/0
+autoplay 42
+themes blocks
+tap esc
+themes blocks-paused
+goto 11/1/1
+wait 1700
+themes pong
+goto 11/1/3
+wait 300
+themes pong-two

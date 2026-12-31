@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "f98-control"
+version = "0.1.0"  # keep equal to f98control.__version__; the AppImage build checks this
+description = "Unofficial Linux app for the AULA F98 Pro V2 keyboard"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "packaging/THIRD_PARTY.md"]
+authors = [{ name = "Jacob7122" }]
+requires-python = ">=3.11"
+dependencies = ["PySide6-Essentials>=6.6", "Pillow>=10.1", "numpy>=1.26"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: X11 Applications :: Qt",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+f98-control = "f98control.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["f98control*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.json", "*.svg", "*.png", "*.ttf", "*.otf", "*.qss"]
