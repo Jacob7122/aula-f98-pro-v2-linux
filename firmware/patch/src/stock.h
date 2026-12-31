@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* The few places in the stock firmware (image 59DF only) that the patch uses:
+/* The few places in the stock firmware (image 59DF of the V2; stock_first.h has those of the first F98 Pro) that the patch uses:
  * addresses and what is there, found by reading. No stock code is in here. */
 #ifndef STOCK_H
 #define STOCK_H
@@ -8,6 +8,9 @@
 #define B8(a) (*(volatile uint8_t *)(a))
 #define REG(a) (*(volatile uint32_t *)(a))
 
+#ifdef STOCK_FIRST
+#include "stock_first.h"
+#else
 /* Variables, read only unless noted */
 #define ST_TICK B8(0x20000000)       /* 0-3, one step per 0.5 ms SysTick */
 #define ST_TICK2 B8(0x2000018E)      /* 0-4, one step per 2 ms */
@@ -50,8 +53,6 @@
 #define ST_AWAKE (*(volatile uint16_t *)0x20000114) /* set to 200 by every action on the cable */
 #define st_i2c_read ((void (*)(uint32_t dev, uint32_t reg, uint32_t n))0x130BB)
 
-/* ---- For settings.c: to be added to stock.h ---- */
-
 /* Lights. Written in the main loop only, in the way of the stock routine 0x3B8A,
  * which carries out the USB command 13h. */
 #define ST_MODE B8(0x20000154)       /* colour: 0-7 stock palette, 8 rainbow, FF as in ST_LIGHT */
@@ -84,10 +85,18 @@
 #define ST_PAGE_OPTIONS 0x9000u      /* command 17h; byte 6 is the sleep time */
 #define ST_PAGE_LIGHT 0x9800u        /* command 13h */
 
+#define ST_SAVED_FROM 0x156, 0x154, 0x16A, 0x165, 0x167, 0x192, 0x193, 0x196, 0x194, \
+                      0x0E6, 0x0E7, 0x051, 0x207, 0x054, 0x206, 0x052, 0x1CC /* what command F0h saves, in its order */
+#define ST_KNOB_READ() ((uint8_t)(P3_DATA >> 5 & 3)) /* contacts in the stock reader's order */
+#define KNOB_ORDER(c) (c)            /* ... and in ours: right is 0, 1, 3, 2, 0 */
+#endif
+
 /* Chip */
 #define SPI0_STAT REG(0x4001C00C)
 #define SPI0_DATA REG(0x4001C01C)
-#define P3_DATA REG(0x4004A000)      /* bits 5 and 6: knob contacts */
+#define P0_DATA REG(0x40044000)
+#define P1_DATA REG(0x40046000)
+#define P3_DATA REG(0x4004A000)      /* bits 5 and 6: knob contacts of the V2 */
 #define RSTST REG(0x40060014)        /* why the chip started; write 0 to clear */
 #define RST_WATCHDOG 2u
 #define RST_POWER 16u

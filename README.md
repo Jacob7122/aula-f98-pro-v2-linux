@@ -51,7 +51,7 @@ Version 0.1.0 is not released yet. "Confirmed" means it was seen working on a re
 - **Do not unplug the keyboard during a screen upload.** It cannot be stopped once it starts. A still picture takes about 2 seconds, 141 frames about 5 and a half minutes. If an upload does get cut off, unplug the keyboard, plug it back in once, and send the picture again.
 - **Only two keyboards are accepted: the F98 Pro V2 and the first F98 Pro.** The V3 and other AULA models share their USB ID, so the app also checks the name (`AULA-F98Pro V2` or `AULA-F98Pro`).
 - **Support for the first F98 Pro is new and untested.** AULA's own software uses the same commands for it, but nobody has tried this app on one yet. Changing Fn shortcuts and sending pictures to the screen are turned off there, because a mistake could do lasting damage. Please open an issue saying what works.
-- **The firmware, F98 OS, is for the V2 only.** Never flash it to another version.
+- **The firmware, F98 OS, runs on the V2.** There is an experimental build for the first F98 Pro (`--first`), tested only in an emulator. Never flash one version's file to the other, and never to a V3.
 
 ### Keyboard not detected?
 
@@ -110,7 +110,7 @@ Your profiles, macros and clips are kept. Add `--delete-data` to the first comma
 
 F98 OS is an open system for the keyboard's little screen: a clock, 19 themes, a menu for the lights and the sleep time, and the games Blocks and Pong, played with the knob. It is added to AULA's own firmware, which keeps handling keys, lights and wireless.
 
-**It runs on a real F98 Pro V2, but on only one so far, and a bad flash can break the keyboard for good.** Read [firmware/INSTALL.md](firmware/INSTALL.md) completely before you try it. In short:
+**It runs on a real F98 Pro V2, but on only one so far, and on no first F98 Pro yet, and a bad flash can break the keyboard for good.** Read [firmware/INSTALL.md](firmware/INSTALL.md) completely before you try it. In short:
 
 ```sh
 firmware/flash.sh prepare   # takes AULA's firmware out of their driver and adds F98 OS

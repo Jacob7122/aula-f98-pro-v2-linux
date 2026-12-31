@@ -1,6 +1,7 @@
 # F98 OS inside the official firmware
 
-This folder adds F98 OS to your own copy of AULA's firmware for the F98 Pro V2.
+This folder adds F98 OS to your own copy of AULA's firmware for the F98 Pro V2, or for the first F98 Pro
+(`make MODEL=first`, addresses in `src/stock_first.h`; never tried on a real one). The two never mix.
 AULA's firmware keeps doing everything it does now: keys, lights, radio, and the
 updater. F98 OS only borrows the screen and the knob when you ask it to.
 
@@ -82,7 +83,8 @@ stack is in our RAM, and it is unknown whether the chip's ROM sets up its own.
     python3 f98patch.py stock.bin ~/.cache/f98-firmware-study/patch/build/f98os-auto.elf patched.bin
     make test       # needs cc, NumPy, Pillow; a few minutes
 
-`f98patch.py` accepts only the one official image (sum of 16-bit words 59DF, checked by sha256),
+`f98patch.py` accepts only two official images, checked by sha256 (sum of 16-bit words 59DF for the V2, CAFE for the
+first F98 Pro),
 lists each changed byte range, and refuses to write a file if the vector table, start
 code, USB interrupt, way to the updater, settings pages, end mark or anything else of
 AULA's would change. Keep the patched file to yourself: most of it is AULA's.

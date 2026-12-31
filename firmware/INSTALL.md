@@ -12,18 +12,30 @@ AULA's updater stay AULA's code.
 - **It has been flashed on one keyboard so far.** Three earlier builds ran on that F98 Pro V2. The build
   in this repository changes only when the screen opens by itself, and has passed its tests in an
   emulator, but has not been on a keyboard yet.
-- **Only the AULA F98 Pro V2** with firmware 1.01. The tools check the USB ID, the name, the version and
-  the chip, and stop at anything else. Do not change them to accept another model.
+- **Only two keyboards:** the AULA F98 Pro V2 with firmware 1.01, and, as an experiment, the first
+  F98 Pro with firmware 1.07. The V3 is not supported. The tools check the USB ID, the name, the version
+  and the chip, and stop at anything else. Do not change them to accept another model.
+- **Never use one version's file on the other.** It can break the keyboard for good.
 - **A flash erases your settings:** lights, changed keys, macros, and perhaps the pairing with the
   2.4 GHz receiver.
 - Bluetooth, 2.4 GHz and sleep have not been tried with F98 OS.
 
-Check your model and version:
+## Which version do you have?
+
+Plug the keyboard in with the cable, switch on **wired**, and run:
 
 ```sh
-grep -H . /sys/bus/usb/devices/*/product | grep AULA     # must say AULA-F98Pro V2
-lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice       # must say 1.01
+grep -H . /sys/bus/usb/devices/*/product | grep AULA
+lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice
 ```
+
+| Name | Version | What to do |
+| --- | --- | --- |
+| `AULA-F98Pro V2` | 1.01 | follow the steps below |
+| `AULA-F98Pro`, nothing after it | 1.07 | read [The first F98 Pro](#the-first-f98-pro-experimental) |
+| `AULA-F98Pro V3`, or anything else | any | not supported, stop here |
+
+A known name with another version number is not supported either.
 
 ## What you need
 
@@ -33,6 +45,8 @@ lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice       # must say 1.01
 - F98 Control, OpenRGB, and all Wine programs closed: they hold the keyboard open
 
 ## Steps
+
+These are for the F98 Pro V2. For the first F98 Pro, see [below](#the-first-f98-pro-experimental).
 
 **1. Prepare the firmware.** AULA's firmware belongs to AULA, so it is not in this repository. This step
 downloads their Windows driver from their own server, takes the firmware out without running anything,
@@ -83,7 +97,53 @@ Close F98 OS first (hold Fn + left Ctrl). This writes AULA's original firmware:
 firmware/flash.sh restore
 ```
 
+## The first F98 Pro (EXPERIMENTAL)
+
+This is for the keyboard that calls itself `AULA-F98Pro`, with firmware 1.07.
+
+- **Nobody has done this on a real one yet.** It was tested only in an emulator, which cannot show
+  everything a real keyboard does.
+- **It could leave you with a dead keyboard.** USB may not be able to save it. Do it only if you can
+  accept that.
+- **Put `--first` in every command**, also in `restore` and `rescue`. Without it, the script uses the
+  files for the V2. Never write one version's file to the other.
+
+"Read this before you start" and "What you need" apply here too. The steps are the same as above:
+
+```sh
+firmware/flash.sh --first prepare    # downloads AULA's software for this version (6.8 MB)
+firmware/flash.sh --first plan       # shows what would be sent, sends nothing
+firmware/flash.sh --first check      # asks the chip who it is, writes nothing
+firmware/flash.sh --first flash      # writes F98 OS
+```
+
+Go on after `check` only if it ends with `GO ON` and keys, knob and screen still work. During `flash`,
+keep your hands off every keyboard and leave the cable in until it says `DONE`.
+
+Advice: run `firmware/flash.sh --first restore` before the first `flash`. It writes AULA's own firmware,
+so it tries out the writing without our code. It is still a real flash, with the same risk of a
+broken-off write, and it erases your settings.
+
+To go back to AULA's firmware, close F98 OS (hold Fn + left Ctrl) and run:
+
+```sh
+firmware/flash.sh --first restore
+```
+
+If a flash stopped with an error, leave the cable in and run this from the other keyboard:
+
+```sh
+firmware/flash.sh --first rescue
+```
+
+**Please tell us how it went**, good or bad, on the
+[issues page](https://github.com/Jacob7122/aula-f98-pro-v2-linux/issues). Write down the name and version
+from the two commands above, the last step you did, and what works: keys, knob, screen, lights, wireless.
+Add the log file as described below.
+
 ## If something goes wrong
+
+For the first F98 Pro, add `--first` to the commands here.
 
 - **The flash stopped with an error:** leave the cable in and run `firmware/flash.sh rescue` from the
   other keyboard. Do not run `check` in between: it could start half-written firmware.
@@ -98,7 +158,7 @@ anything you do not want to share. Do not attach firmware files: they are AULA's
 
 ## Building it yourself
 
-`patch/prebuilt/f98os-auto.elf` holds only this project's code, built from `core/` and `patch/src/`. To
+`patch/prebuilt/f98os-auto.elf` (for the V2) holds only this project's code, built from `core/` and `patch/src/`. To
 build your own, with `clang` and `lld`:
 
 ```sh

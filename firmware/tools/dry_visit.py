@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Dry visit to the bootloader of an AULA F98 Pro V2 (step 2 of firmware/FLASHING-PLAN.md).
+"""Dry visit to the bootloader of an AULA F98 Pro V2 or first F98 Pro (step 2 of firmware/FLASHING-PLAN.md).
 
 Asks the chip who it is and returns to the normal firmware. It cannot erase or write: the four reports
 below are the only ones that Port.send() lets through.
@@ -29,10 +29,12 @@ LEAVE = bytes.fromhex("07aa5500").ljust(64, b"\0")
 
 SET_FEATURE, GET_FEATURE = 0xC0414806, 0xC0414807  # HIDIOCSFEATURE(65), HIDIOCGFEATURE(65)
 STOCK_ID, BOOT_ID, VERSION, PRODUCT = "0c45:800a", "0c45:7140", "0101", "AULA-F98Pro V2"
+# The first F98 Pro, with the firmware found in AULA's software for it. Nobody has tried it on a real one.
+FIRST_VERSION, FIRST = "0107", "AULA-F98Pro"
+KNOWN = {(PRODUCT, VERSION): 0x59DF, (FIRST, FIRST_VERSION): 0xCAFE}  # and the sums of the official images
 INTERFACE = "03"
 # Vendor page FF13, 64 byte input, output and feature report, no report numbers. Read from the keyboard.
 DESCRIPTOR = bytes.fromhex("0613ff0901a101150026ff007508954009028102090391020a00ffb102c0")
-STOCK_SUM = 0x59DF
 GONE = (errno.ENODEV, errno.ENXIO, errno.ESHUTDOWN)
 WORD = "VISIT"
 
@@ -112,7 +114,7 @@ def boards(usb_id, sys_root="/sys", dev_root="/dev"):
 
 
 def is_ours(board):
-    return board.version == VERSION and board.product == PRODUCT
+    return (board.product, board.version) in KNOWN
 
 
 def control_node(board):
@@ -129,11 +131,11 @@ def pick(**roots):
     if not found:
         raise Problem(f"No keyboard with the ID {STOCK_ID} found. Connect it with the cable, switch on wired.")
     if len(found) > 1:
-        raise Problem(f"{len(found)} keyboards with the ID {STOCK_ID} found. Unplug all but the F98 Pro V2.")
+        raise Problem(f"{len(found)} keyboards with the ID {STOCK_ID} found. Unplug all but the F98 Pro.")
     board = found[0]
     if not is_ours(board):
         raise Problem(f'This is "{board.product}", version {board.version or "?"}, not "{PRODUCT}", version '
-                      f"{VERSION}. Many models share the ID.")
+                      f'{VERSION}, or "{FIRST}", version {FIRST_VERSION}. Many models share the ID.')
     if not control_node(board):
         raise Problem(f"Interface {INTERFACE} does not look as expected (64 byte feature report, no number).")
     return board
@@ -370,8 +372,8 @@ def judge(visit):
         stop.append("the memory reads as empty")
     else:
         lines.append(f"  Checksum       {visit.sum:04X}          " + (
-            "the same as the official image" if visit.sum == STOCK_SUM else
-            f"differs from {STOCK_SUM:04X}, which is normal: settings are stored in the same memory"))
+            "the same as the official image" if visit.sum == KNOWN[visit.board.product, visit.board.version] else
+            f"differs from {KNOWN[visit.board.product, visit.board.version]:04X}, which is normal: settings are stored in the same memory"))
     lines.append(f"  Keyboard       {'back on the USB' if visit.back else 'NOT SEEN COMING BACK'}")
     if not visit.back:
         stop.append("the keyboard was not seen coming back")

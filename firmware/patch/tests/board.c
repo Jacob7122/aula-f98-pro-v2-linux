@@ -12,7 +12,10 @@
 #define ROMSZ (256u * 1024)
 #define EXTSZ (16u << 20)
 #define PATCH_ROM 0x19400u
-#define PATCH_RAM 0x20002D90u
+#define PATCH_RAM patch_ram
+#define STOCK_RAM_MAX 0x2D90u
+uint32_t patch_ram = 0x20002D90u; /* end of the stock firmware's RAM */
+uint32_t first;                   /* 1: a first F98 Pro, with its knob on other pins */
 enum { STOP_TIME, STOP_ROM, STOP_RESET, STOP_DEAD, STOP_BREAK, STOP_POWER };
 
 /* ---- What the harness sees ---- */
@@ -36,7 +39,7 @@ uint32_t hook_max, hook_last, hook_busy_max; /* cycles between the hook's call a
 uint32_t foreign_reads, foreign_writes, foreign_pc; /* stock code touching patch RAM */
 static uint8_t nothing[8];
 uint32_t patch_lo_w = 0xffffffff, patch_hi_w, patch_stray; /* RAM written by the patch */
-uint8_t stray_map[PATCH_RAM - 0x20000000u]; /* stock variables the patch wrote */
+uint8_t stray_map[STOCK_RAM_MAX]; /* stock variables the patch wrote */
 uint32_t lcd_stock; /* screen bytes sent by stock code on its own account */
 uint32_t patch_per[64], patch_pern; /* peripheral registers written by the patch's own code */
 uint32_t irq_depth_max, scans_done;
@@ -193,7 +196,10 @@ static uint32_t gpio_read(int p)
     }
     if (p == 0 && !(gpio_mode[0] >> 15 & 1) && i_pull) v &= ~(1u << 15);
     if (p == 1) v = (v & ~(1u << 17)) | (uint32_t)cable << 17;
-    if (p == 3) v = (v & ~(3u << 5)) | (uint32_t)(knob & 3) << 5;
+    if (first) {
+        if (p == 0) v = (v & ~(1u << 10)) | (uint32_t)(knob & 1) << 10;
+        if (p == 1) v = (v & ~(1u << 2)) | (uint32_t)(knob >> 1 & 1) << 2;
+    } else if (p == 3) v = (v & ~(3u << 5)) | (uint32_t)(knob & 3) << 5;
     return v;
 }
 static void gpio_set(int p, uint32_t v)
@@ -305,7 +311,7 @@ static void chip_reset(uint32_t kind)
     last_reset_kind = kind;
     r[13] = rom[0] | rom[1] << 8 | rom[2] << 16 | (uint32_t)rom[3] << 24;
     r[15] = (rom[4] | rom[5] << 8 | rom[6] << 16 | (uint32_t)rom[7] << 24) & ~1u;
-    sp_low_stock = 0x20002D90; sp_low_patch = 0x20008000;
+    sp_low_stock = patch_ram; sp_low_patch = 0x20008000;
     next_ev = 0;
 }
 void warm(uint32_t kind) { lcd_flush(); resets++; event(EV_RESET, kind, r[15], 0); chip_reset(kind); } /* 1 watchdog, 2 software */
@@ -315,7 +321,7 @@ void power_on(uint32_t seed)
     cycles = 0; resets = 0; evn = 0; passes = pass_max = hook_max = hook_busy_max = 0;
     foreign_reads = foreign_writes = patch_stray = patch_pern = irq_depth_max = 0;
     patch_lo_w = 0xffffffff; patch_hi_w = 0; lcd_pixels = lcd_other = lcd_stock = 0;
-    memset(stray_map, 0, sizeof stray_map); memset(touched, 0, sizeof touched); patch_rdn = 0; sp_patch_on_stock = 0x20002D90;
+    memset(stray_map, 0, sizeof stray_map); memset(touched, 0, sizeof touched); patch_rdn = 0; sp_patch_on_stock = patch_ram;
     for (uint32_t i = 0; i < sizeof ram; i++) { seed = seed * 1103515245u + 12345u; ram[i] = (uint8_t)(seed >> 16); }
     chip_reset(0);
 }
@@ -782,13 +788,13 @@ int run(uint64_t n)
         while (cycles < end) {
             if (cycles < stall_until && !depth) { cycles += 16; if (cycles >= next_ev) events(); continue; }
             uint32_t pc = r[15];
-            if (pc == 0x7E2 && !depth) {
+            if (pc == (first ? 0x720u : 0x7E2u) && !depth) {
                 if (pass_at) { pass_last = (uint32_t)(cycles - pass_at); if (pass_last > pass_max) pass_max = pass_last; passes++; }
                 else sp_low_stock = r[13]; /* the C start-up used another stack until here */
                 pass_at = cycles;
                 stall_until = cycles + pass_extra;
-            } else if (pc == 0x804 && !depth) { hook_at = cycles; hook_isr = 0; }
-            else if (pc == 0x808 && !depth && hook_at) {
+            } else if (pc == (first ? 0x742u : 0x804u) && !depth) { hook_at = cycles; hook_isr = 0; }
+            else if (pc == (first ? 0x746u : 0x808u) && !depth && hook_at) {
                 hook_last = (uint32_t)(cycles - hook_at);
                 if (hook_last > hook_busy_max) hook_busy_max = hook_last;
                 hook_last -= (uint32_t)hook_isr;

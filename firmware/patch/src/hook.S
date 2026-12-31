@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* The one hook. The stock main loop calls this in place of its menu step
- * (0xFA18). If hook_main() answers 0, the stock step runs as if nothing had
+ * (0xFA18; 0xF56C in the first F98 Pro). If hook_main() answers 0, the stock step runs as if nothing had
  * happened, on the same stack and with the stock return address. The stack is
  * not switched here: on_own_stack() does that, and only once F98 OS was
  * started by the gesture and the RAM was tested. */
@@ -18,7 +18,11 @@ f98_hook:
     mov lr, r1
     cmp r0, #0
     bne 1f
+#ifdef STOCK_FIRST
+    ldr r0, =0xF56D
+#else
     ldr r0, =0xFA19
+#endif
     bx r0
 1:  bx lr
 
@@ -35,7 +39,11 @@ on_own_stack:
     pop {r4, pc}
     .pool
     /* so that a file can be recognised */
+#ifdef STOCK_FIRST
+    .ascii "F98OS patch v1 for AULA-F98Pro  "
+#else
     .ascii "F98OS patch v1, not AULA code   "
+#endif
 
 /* Division, as the compiler expects it: r0 / r1 gives r0, remainder in r1. */
     .section .text.div, "ax"

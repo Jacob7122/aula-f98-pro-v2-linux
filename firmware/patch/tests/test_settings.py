@@ -17,11 +17,13 @@ import time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import emu  # noqa: E402
 import f98patch  # noqa: E402
 import usbcmd as usb  # noqa: E402
 from emu import C, ESC, EV_FLASH, FN, KNOB, LCTRL, MAGIC, ROM, Board, library  # noqa: E402
 
 STOCK = open(sys.argv[1], "rb").read()
+emu.use(STOCK)
 OUT = os.path.abspath(sys.argv[2])
 ELF = os.path.join(OUT, "build", "f98os-auto.elf")
 IMAGE, CODE = f98patch.patch(STOCK, open(ELF, "rb").read())
@@ -29,7 +31,7 @@ SYM = {}
 for _l in subprocess.run(["llvm-nm", ELF], capture_output=True, text=True, check=True).stdout.splitlines():
     _p = _l.split()
     if len(_p) == 3:
-        SYM.setdefault(_p[2], int(_p[0], 16))
+        SYM.setdefault(_p[2], emu.symbol(int(_p[0], 16)))
 OS, KEPT, TODO = SYM["os"], SYM["kept"], SYM.get("w.0", SYM.get("w"))
 OWN = (0x3C000, 0x3D000)
 POWER = 5

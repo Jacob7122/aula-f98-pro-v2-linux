@@ -44,7 +44,7 @@ def pretend_stock():
 
 
 def pretend_patch(stock):
-    d, code = bytearray(stock), b"F98OS patch v1".ljust(96, b"\0") + random.Random(5).randbytes(20000)
+    d, code = bytearray(stock), f98patch.V2.tag.ljust(96, b"\0") + random.Random(5).randbytes(20000)
     d[0x19440:0x19440 + len(code)] = code
     d[0x19400:0x19440] = bytes(range(64))
     d[0x804:0x808] = f98patch.bl(f98patch.HOOK, 0x19400)
@@ -55,6 +55,30 @@ STOCK = pretend_stock()
 PATCHED = pretend_patch(STOCK)
 SUM = fl.word_sum(STOCK)
 
+# The same for the first F98 Pro. Its USB description lies in the image, as in the real one.
+CONFIG = bytes.fromhex("09027400040100a032") + random.Random(7).randbytes(107)
+DEVICE = bytes.fromhex("12010002000000 40 450c 0a80 0701 01020001".replace(" ", ""))
+
+
+def pretend_first():
+    d = bytearray(random.Random(107).randbytes(0x18400).ljust(fl.SIZE - 4, b"\xff") + fl.END_MARK)
+    d[0x12000:0x12000 + len(CONFIG)], d[0x8F62:0x8F62 + 18] = CONFIG, DEVICE
+    d[0x742:0x746] = f98patch.bl(f98patch.FIRST.hook, f98patch.FIRST.target)
+    return bytes(d)
+
+
+def pretend_first_patch(stock):
+    d, code = bytearray(stock), f98patch.FIRST.tag.ljust(96, b"\0") + random.Random(5).randbytes(20000)
+    d[0x19440:0x19440 + len(code)] = code
+    d[0x19400:0x19440] = bytes(range(64))
+    d[0x742:0x746] = f98patch.bl(0x742, 0x19400)
+    return bytes(d)
+
+
+FIRST = pretend_first()
+FIRST_PATCHED = pretend_first_patch(FIRST)
+FIRST_SHA = hashlib.sha256(FIRST).hexdigest()
+
 
 class Board(base.Fake):
     def __init__(self, root, state="app", memory=None, **quirks):
@@ -62,10 +86,11 @@ class Board(base.Fake):
         settings[0x8000:0x8010] = b"my own settings!"
         self.memory = bytearray(memory if memory is not None else settings)
         self.before = bytes(self.memory)
-        self.good = {self.before, STOCK, PATCHED}  # what runs when started
+        self.good = {self.before, STOCK, PATCHED, FIRST, FIRST_PATCHED}  # what runs when started
         self.count, self.faults, self.left, self.commands = 0, {}, 0, []
         self.option, self.security, self.silent_until = quirks.pop("option", 0xFFFF), quirks.pop("security", 0x5A5A), 0
         self.kind = quirks.pop("kind", 5)
+        self.told, self.names = quirks.pop("told", None), {k: quirks.pop(k) for k in ("product", "version") if k in quirks}
         super().__init__(root, **quirks)
         if state == "waiting":
             self.unplug()
@@ -74,8 +99,12 @@ class Board(base.Fake):
 
     # ---- USB
     def add(self, port="1-1", usb_id=dv.STOCK_ID, **kw):
+        if usb_id == dv.STOCK_ID:
+            kw = {**self.names, **kw}
         super().add(port, usb_id, **kw)
         usb = self.root / "sys/bus/usb/devices" / port
+        if self.told is not None:
+            (usb / "descriptors").write_bytes(self.told)
         if usb_id == dv.BOOT_ID:  # Linux binds no HID driver to it
             import shutil
             for folder in usb.glob("*:*"):
@@ -259,7 +288,9 @@ class Case(unittest.TestCase):
         self.root = Path(folder.name)
         sha = hashlib.sha256(STOCK).hexdigest()
         for patch in (mock.patch("os.open", base.safe_open), mock.patch.object(fl, "OFFICIAL_SHA", sha),
-                      mock.patch.object(f98patch, "STOCK_SHA256", sha), mock.patch.object(fl, "OFFICIAL_SUM", SUM)):
+                      mock.patch.object(f98patch, "MODELS", (f98patch.V2._replace(sha256=sha),
+                                                              f98patch.FIRST._replace(sha256=FIRST_SHA))),
+                      mock.patch.object(fl, "FIRST_SHA", FIRST_SHA)):
             patch.start()
             self.addCleanup(patch.stop)
         self.modes = []  # as root in earnest, here only noted
@@ -798,6 +829,62 @@ class Gate(Case):
 class Broken(io.StringIO):
     def write(self, *_):
         raise OSError(errno.ENOSPC, "No space left on device")
+
+
+class FirstVersion(Case):
+    """The first F98 Pro and the V2 must never get each other's firmware."""
+    def first(self, state="app", told=DEVICE + CONFIG, **kw):
+        for name, data in (("first", FIRST), ("first-patched", FIRST_PATCHED)):
+            (self.root / name).write_bytes(data)
+        return self.board(state, memory=FIRST, product=dv.FIRST, told=told, **{"version": "0107", **kw})
+
+    def go(self, f, official, *argv, **kw):
+        """flash() with another official image"""
+        return self.flash(f, "--official", str(self.root / official), *argv, **kw)
+
+    def refused(self, f, official, *argv):
+        self.assertEqual(self.go(f, official, *argv), 2)
+        self.assertEqual(f.sent, [])
+
+    def test_official_and_patched(self):
+        for argv, image in (((), FIRST), ((str(self.root / "first-patched"),), FIRST_PATCHED)):
+            f = self.first()
+            self.assertEqual(self.go(f, "first", *argv), 0)
+            self.written(f, image)
+            self.assertIn("NOBODY HAS DONE THIS", self.text)
+            self.assertIn("start, you will have to type: FIRST ", self.text)
+
+    def test_the_other_versions_image(self):
+        self.refused(self.first(), "stock")
+        self.refused(self.first(), "stock", self.patched())
+        self.refused(self.first(), "first", self.patched())
+        self.first()
+        self.refused(self.board(), "first")
+        self.refused(self.board(), "first", str(self.root / "first-patched"))
+        self.refused(self.board(), "stock", str(self.root / "first-patched"))
+
+    def test_unknown_description_or_version(self):
+        other = bytearray(DEVICE + CONFIG)
+        other[60] ^= 1
+        for told in (bytes(other), b"", DEVICE):
+            self.refused(self.first(told=told), "first")
+        self.refused(self.first(version="0108"), "first")
+
+    def test_the_v2_word_is_not_enough(self):
+        f = self.first()
+        self.assertEqual(self.go(f, "first", word=f"OFFICIAL {fl.word_sum(FIRST):04X}"), 2)
+        self.assertEqual(f.sent, [])
+
+    def test_rescue_with_the_wrong_image(self):
+        f = self.first("waiting")
+        mark = f.root / "var/lib/mark"
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("erase started\nversion: AULA-F98Pro\n")
+        self.marked = True
+        self.refused(f, "stock", "--rescue")
+        self.marked = False
+        self.assertEqual(self.go(f, "first", "--rescue"), 0)
+        self.written(f, FIRST)
 
 
 class Around(Case):

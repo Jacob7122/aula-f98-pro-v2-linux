@@ -8,6 +8,55 @@ import subprocess
 import tempfile
 import zlib
 
+# The tests name stock variables by their place in the V2. In the first F98 Pro they lie
+# lower, by these amounts from these places on (found by comparing the two, see src/stock_first.h).
+MOVED = [(0, 0), (0xA, 2), (0x10, 4), (0x70, 5), (0x74, 8), (0xE0, 0xC), (0xF9, 0xE), (0x10C, 0x10), (0x1DF, 0x1B), (0x1E8, 0x1C),
+         (0x1607, 0x78), (0x21C8, 0x278), (0x260A, 0x27A), (0x262C, 0x27C), (0x2790, 0x278), (0x2D90, 0)]
+model = None
+
+
+def use(stock):
+    """Say which stock image the tests run on; returns its entry in f98patch.MODELS."""
+    global model
+    import f98patch
+    model = f98patch.model_of(stock)
+    return model
+
+
+def is_first():
+    return model is not None and model.word_sum == "CAFE"
+
+
+def place(a):
+    """V2 place in RAM (0-7FFF) to the real one"""
+    return a - [s for at, s in MOVED if at <= a][-1] if is_first() else a
+
+
+def unplace(a):
+    """Back; places without a counterpart in the V2 answer 10000h and more"""
+    if not is_first():
+        return a
+    for (at, s), (end, _) in reversed(list(zip(MOVED, MOVED[1:] + [(0x8000, 0)]))):  # the later one where bytes were dropped
+        if at <= a + s < end:
+            return a + s
+    return 0x10000 + a
+
+
+def symbol(a):
+    """A place of ours from the linked file, as the tests would name it: the unused heap has moved too"""
+    return 0x20000000 + unplace(a - 0x20000000) if 0x20000000 <= a < 0x20002D90 else a
+
+
+class Ram:
+    def __init__(self, raw):
+        self.raw = raw
+
+    def __getitem__(self, a):
+        return self.raw[place(a)]
+
+    def __setitem__(self, a, v):
+        self.raw[place(a)] = v
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 MS = 48000
 TIME, ROM, RESET, DEAD, BREAK = range(5)
@@ -48,7 +97,7 @@ class Board:
         os.unlink(t.name)
         L = self.lib
         self.rom = (C.c_uint8 * (1 << 18)).in_dll(L, "rom")
-        self.ram = (C.c_uint8 * 32768).in_dll(L, "ram")
+        self.ram = Ram((C.c_uint8 * 32768).in_dll(L, "ram"))
         self.ext = (C.c_uint8 * (1 << 24)).in_dll(L, "ext")
         self.keys = (C.c_uint8 * 18).in_dll(L, "keys")
         self.ev = (Ev * (1 << 20)).in_dll(L, "ev")
@@ -64,6 +113,9 @@ class Board:
             rtc[2 + i] = bcd(v)
         g = (C.c_uint8 * 16).in_dll(L, "gauge")
         g[2], g[3], g[4], g[5], g[6] = 0x31, 0x00, 60, 0, 130
+        if is_first():
+            self.set("first", 1)
+            self.set("patch_ram", 0x20002B18)
         self.set("ram_size", ram[0])
         self.set("ram_mode", ram[1])
         self.set("fetch_wait", slow)

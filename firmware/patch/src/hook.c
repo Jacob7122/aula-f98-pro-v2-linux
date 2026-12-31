@@ -53,6 +53,9 @@ static struct {
     uint8_t fails;         /* what the mark said before this opening */
     uint8_t usage_lo, usage_hi;
     uint8_t rest, between; /* knob contacts: last resting position, and what came since */
+#ifdef KNOB_ANY_REST
+    int8_t steps;          /* since the last click */
+#endif
     int8_t way, turns, volume; /* last direction; clicks not yet used; clicks for the computer */
     uint16_t half, esc, chord, tap, free;
     uint32_t ms, seen_ms, opened_at, knob_at, drew_at, click_at;
@@ -100,8 +103,35 @@ static void keep_time(void)
  * a click leads from one to the other, and which contact changes first gives
  * the direction. A bouncing contact only goes back and forth between two
  * neighbours, so it cannot count twice. */
-static uint8_t contacts(void) { return (uint8_t)(P3_DATA >> 5 & 3); }
+static uint8_t contacts(void) { return KNOB_ORDER(ST_KNOB_READ()); }
 
+#ifdef KNOB_ANY_REST
+/* Without knowing where the knob rests: every click is two steps the same way.
+ * After a pause it must be resting, so an odd step is forgotten. */
+static void watch_knob(void)
+{
+    static const uint8_t place[4] = {0, 1, 3, 2};
+    uint8_t c = contacts();
+    int d = (place[c] - place[s.rest]) & 3;
+    if (!d) {
+        if (s.steps && s.ms - s.click_at > 300)
+            s.steps = 0;
+        return;
+    }
+    if (s.ms - s.click_at > 300)
+        s.steps = s.way = 0;
+    s.rest = c;
+    s.click_at = s.ms;
+    s.steps = (int8_t)(s.steps + (d == 1 ? 1 : d == 3 ? -1 : 2 * s.way)); /* two at once: most likely as before */
+    int8_t way = s.steps >= 2 ? 1 : s.steps <= -2 ? -1 : 0;
+    if (!way)
+        return;
+    s.steps = (int8_t)(s.steps - 2 * way);
+    s.way = way;
+    if (s.turns > -100 && s.turns < 100)
+        s.turns = (int8_t)(s.turns + way);
+}
+#else
 static void watch_knob(void)
 {
     uint8_t c = contacts();
@@ -125,11 +155,12 @@ static void watch_knob(void)
     if (s.turns > -100 && s.turns < 100)
         s.turns = (int8_t)(s.turns + way);
 }
+#endif
 
 /* While F98 OS is open the stock reader must not count the same clicks. */
 static void hold_stock_knob(void)
 {
-    ST_KNOB_NOW = contacts();
+    ST_KNOB_NOW = ST_KNOB_READ();
     ST_KNOB_WAIT = 0;
 }
 
@@ -259,8 +290,13 @@ static void open(bool by_hand)
     s.knob_down = down(COL_KNOB, BIT_KNOB);
     s.knob_long = true; /* a push that began before does not count */
     s.usage_taken = false;
+#ifdef KNOB_ANY_REST
+    s.rest = contacts();
+    s.steps = 0;
+#else
     s.rest = contacts() == 3 ? 3 : 0;
     s.between = 0;
+#endif
     s.way = s.turns = s.volume = 0;
     hold_stock_knob();
     pause_stock();
@@ -284,7 +320,7 @@ static void close(bool redraw)
     on_own_stack(closing);
     s.state = s.ms < START_MS ? WAIT : READY;
     drop_mark();
-    ST_KNOB_LAST = contacts();
+    ST_KNOB_LAST = ST_KNOB_READ();
     hold_stock_knob();
     if (!redraw)
         return;

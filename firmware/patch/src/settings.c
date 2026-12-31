@@ -388,8 +388,7 @@ static bool holds(uint32_t page, const uint8_t *data, uint32_t n) { return equal
 static bool light_step(void)
 {
     /* What command F0h saves, in its order (stock routine 0xDEC2) */
-    static const uint16_t from[] = {0x156, 0x154, 0x16A, 0x165, 0x167, 0x192, 0x193, 0x196, 0x194,
-                                    0x0E6, 0x0E7, 0x051, 0x207, 0x054, 0x206, 0x052, 0x1CC};
+    static const uint16_t from[] = {ST_SAVED_FROM};
     light_t l = light_now();
     bool own = ST_MODE == 0xFF;
     if (own) {

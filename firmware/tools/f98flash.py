@@ -37,9 +37,10 @@ from dry_visit import BOOT_ID, CHECKSUM, IDENTIFY, LEAVE, MAGIC, STOCK_ID, Ident
 
 SIZE, CHUNKS, PAGES = 0x40000, 4096, 256
 OFFICIAL_SHA = "533a76eaede3c340ffab2b9b2c264ceac514514ae78fd0e48b0aff1c0461195e"
-OFFICIAL_SUM = 0x59DF
+FIRST_SHA = "ba499454f6eb0ac720f846f17bc45120dfc036264bb80c2f1c13934fec8577f3"  # first F98 Pro, firmware 1.07
 END_MARK = bytes.fromhex("5555aaaa")
 CHANGEABLE = ((0x804, 0x808), (0x19400, 0x3C000))  # one call in the main loop, and flash that was empty
+FIRST_CHANGEABLE = ((0x742, 0x746), (0x19400, 0x3C000))
 
 ERASE = struct.pack("<4sII", bytes.fromhex("04aa5500"), 0, PAGES).ljust(64, b"\0")
 WRITE = struct.pack("<4sII", bytes.fromhex("05aa5500"), 0, CHUNKS).ljust(64, b"\0")
@@ -81,14 +82,14 @@ def word_sum(data):
 class Image:
     """Only official() and patched() make one, after checking it."""
 
-    def __init__(self, data, name, key):
+    def __init__(self, data, name, key, product=dv.PRODUCT):
         if key is not Image._key:
             raise ValueError("images come from official() or patched()")
         # If the bootloader fell out of step, a packet could be taken for a command. So none may look like one.
         for i in range(0, SIZE, 64):
             if data[i + 1:i + 4] == b"\xaa\x55\0" or data[i:i + 8] == MAGIC[:8]:
                 raise Problem(f"The packet at {i:05x} looks like a command of the bootloader.")
-        self.data, self.name, self.sum = data, name, word_sum(data)
+        self.data, self.name, self.sum, self.product = data, name, word_sum(data), product
         self.sha = hashlib.sha256(data).hexdigest()
 
     _key = object()
@@ -109,8 +110,11 @@ def load(path):
 
 
 def official(data):
-    if hashlib.sha256(data).hexdigest() != OFFICIAL_SHA:
-        raise Problem("This is not the official F98 Pro V2 image (sha256 533a76ea...).")
+    sha = hashlib.sha256(data).hexdigest()
+    if sha == FIRST_SHA:
+        return Image(data, "the official AULA firmware of the first F98 Pro", Image._key, dv.FIRST)
+    if sha != OFFICIAL_SHA:
+        raise Problem("This is not the official image of the F98 Pro V2 (sha256 533a76ea...) or the first F98 Pro (ba499454...).")
     return Image(data, "the official AULA firmware", Image._key)
 
 
@@ -119,7 +123,7 @@ def patched(data, stock):
     if len(data) != SIZE or data[-4:] != END_MARK:
         raise Problem("The image has not 256 KB or no end mark.")
     a, b = bytearray(stock.data), bytearray(data)
-    for first, last in CHANGEABLE:
+    for first, last in FIRST_CHANGEABLE if stock.product == dv.FIRST else CHANGEABLE:
         a[first:last] = b[first:last] = bytes(last - first)
     if a != b:
         at = next(i for i in range(SIZE) if a[i] != b[i])
@@ -134,7 +138,25 @@ def patched(data, stock):
         raise Problem(f"The patcher's own check refuses the image: {e}.") from None
     finally:
         sys.path.pop(0)
-    return Image(data, "a PATCHED firmware", Image._key)
+    return Image(data, "a PATCHED firmware" + (" for the first F98 Pro" if stock.product == dv.FIRST else ""), Image._key, stock.product)
+
+
+def same_version(board, stock, sys_root="/sys", **_):
+    """The image must belong to the keyboard. Its name says which it is; the first F98 Pro must also describe
+    itself on the USB exactly as the official image does. This only reads what Linux already knows."""
+    if not board.product:
+        return  # in the bootloader nothing tells the versions apart; main() warns and looks at the mark
+    if board.product != stock.product:
+        raise Problem(f'This keyboard is "{board.product}", but the image is for "{stock.product}". '
+                      "The wrong one can break it for good.")
+    if stock.product == dv.FIRST:
+        try:
+            told = Path(sys_root, "bus/usb/devices", board.port, "descriptors").read_bytes()
+        except OSError:
+            told = b""
+        if len(told) < 18 + 60 or told[18:] not in stock.data or told[:18][8:14] not in stock.data:
+            raise Problem("This keyboard describes itself differently on the USB than the known firmware of the first "
+                          "F98 Pro, so it may be another version. Please report it.")
 
 
 # ---------------------------------------------------------------- the bootloader
@@ -368,6 +390,14 @@ class Mark:
     def is_set(self):
         return os.path.lexists(self.path)
 
+    def product(self):
+        """The keyboard version whose flash broke off, or "" if the file does not say."""
+        try:
+            lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+        return next((x[9:] for x in lines if x.startswith("version: ")), "")
+
     def _sync(self, folder):
         fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
         try:
@@ -466,7 +496,7 @@ class Flash:
         if not self.mark.is_set():
             try:
                 self.mark.set(f"{datetime.now():%Y-%m-%d %H:%M:%S} erase started, for {self.rom.image.name}, "
-                              f"sha256 {self.rom.image.sha}. Only f98flash.py --rescue may go on.")
+                              f"sha256 {self.rom.image.sha}. Only f98flash.py --rescue may go on.\nversion: {self.stock.product}")
             except OSError as e:
                 raise Problem(f"Could not write {self.mark.path} ({e.strerror}), so nothing is erased.") from None
         self.rom.noted = True
@@ -638,7 +668,8 @@ class Flash:
             self.sleep(.25)
             passed = self.now() - start
             stock, boot = self.here(STOCK_ID), self.here(BOOT_ID)
-            if stock and stock.number != self.board.number and dv.is_ours(stock) and dv.control_node(stock):
+            if stock and stock.number != self.board.number and dv.is_ours(stock) and stock.product == self.stock.product \
+                    and dv.control_node(stock):
                 seen = seen if seen is not None else self.now()
                 if self.now() - seen >= 2 and passed >= dv.QUIET:
                     return True
@@ -717,12 +748,12 @@ class Awake:
 def find(rescue, **roots):
     if not rescue:
         if dv.boards(BOOT_ID, **roots):
-            raise Problem(f"A device waits in its bootloader ({BOOT_ID}). If it is the F98 Pro V2, use --rescue.")
+            raise Problem(f"A device waits in its bootloader ({BOOT_ID}). If it is your F98 Pro, use --rescue.")
         return dv.pick(**roots)
     waiting, normal = dv.boards(BOOT_ID, **roots), dv.boards(STOCK_ID, **roots)  # both give no name if in the ROM
     if len(waiting) + len(normal) != 1:
         raise Problem(f"{len(waiting)} devices with the ID {BOOT_ID} and {len(normal)} with {STOCK_ID} found. "
-                      "There must be exactly one, the F98 Pro V2. Unplug the others, NOT the one that waits.")
+                      "There must be exactly one, the F98 Pro. Unplug the others, NOT the one that waits.")
     if waiting:
         return waiting[0]._replace(product="")
     return normal[0] if not normal[0].product else dv.pick(**roots)
@@ -825,7 +856,7 @@ What is sent, each as a feature report of 64 bytes (nothing else can be sent)
 
 def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl.ioctl, proc="/proc", folder=".",
          awake=Awake, apart=detached, is_root=lambda: os.geteuid() == 0, mark=MARK, **roots):
-    parser = argparse.ArgumentParser(description="Write the firmware of an AULA F98 Pro V2.")
+    parser = argparse.ArgumentParser(description="Write the firmware of an AULA F98 Pro V2 or first F98 Pro.")
     parser.add_argument("--official", required=True, metavar="FILE", help="your copy of the official image, always needed")
     parser.add_argument("image", nargs="?", help="an image made by f98patch.py; without it the official one is written")
     parser.add_argument("--rescue", action="store_true", help="the keyboard waits in its bootloader; official image only")
@@ -845,6 +876,13 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
                           "Leave the cable in and use --rescue. Do not start dry_visit.py either: it would start that "
                           "firmware.")
         board = find(args.rescue, **roots)
+        same_version(board, stock, **roots)
+        first = stock.product == dv.FIRST
+        noted = mark.product()
+        if args.rescue and noted and noted != stock.product:
+            raise Problem(f'The flash that broke off was for "{noted}", but this image is for "{stock.product}". Use the other one.')
+        if first:
+            word = "FIRST " + word
         if not board.product:
             word += " NO NAME"
         sys_root = roots.get("sys_root", "/sys")
@@ -853,6 +891,9 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
             return in_the_way(board, proc, **roots), on_battery(sys_root)
         others, battery = obstacles()
         show_plan(board, image, stock, word, args.rescue, others, battery)
+        if first:
+            print("\nFIRST F98 PRO: NOBODY HAS DONE THIS ON A REAL ONE YET. It was tested in an emulator only.\n"
+                  "It can break the keyboard for good. Go on only if you accept that.")
         if args.plan:
             print("\nOnly the plan was shown. Nothing was opened or sent.")
             return 2
@@ -869,7 +910,7 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
             raise Problem(f"Could not write the log here ({e.strerror}).") from None
         try:
             typed = ask("\n" + ("" if board.product else "It does not say what it is. Any keyboard with this kind of chip "
-                                "looks the same.\nGo on only if it is the F98 Pro V2 and no other.\n")
+                                "looks the same.\nGo on only if it is this one and no other: " + stock.product + ".\n")
                         + ("" if args.rescue else "Best typed on the F98 itself: that shows it works now.\n")
                         + f"Type {word} and Enter to start, anything else to stop. > ")
         except (EOFError, KeyboardInterrupt):

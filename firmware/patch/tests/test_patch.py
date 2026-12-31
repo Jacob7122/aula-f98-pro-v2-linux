@@ -18,10 +18,14 @@ import time
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import emu  # noqa: E402
 import f98patch  # noqa: E402
 from emu import (A, B, BREAK, ENTER, ESC, EV_FLASH, FN, KNOB, LCTRL, MAGIC, MS, ROM, C, Board)  # noqa: E402
 
 STOCK = open(sys.argv[1], "rb").read()
+MODEL = emu.use(STOCK)
+CALL = MODEL.hook
+RAM_END = 0x20000000 + emu.place(0x2D8F) + 1
 OUT = os.path.abspath(sys.argv[2])
 PIC = os.path.join(OUT, "pictures")
 os.makedirs(PIC, exist_ok=True)
@@ -123,7 +127,7 @@ def test_patcher():
         lo, hi = CODE[v]
         d = f98patch.changes(STOCK, IMAGE[v])
         ok("patcher: %s changes the one call and %05x-%05x only" % (v, lo, hi - 1),
-           all(0x804 <= a and b <= 0x808 or lo <= a and b <= hi for a, b in d) and len(IMAGE[v]) == 0x40000)
+           all(CALL <= a and b <= CALL + 4 or lo <= a and b <= hi for a, b in d) and len(IMAGE[v]) == 0x40000)
     good, code = f98patch.patch(STOCK, ELF["square"])
 
     def refuses(f, *a):
@@ -138,10 +142,10 @@ def test_patcher():
     ok("patcher: refuses another image, a short one, an already patched one",
        all(refuses(f98patch.patch, x, ELF["square"]) for x in (bytes(bad), STOCK[:-1], STOCK + b"\0", good, b"")))
     n = missed = 0
-    spots = {x for _, a, b in f98patch.PROTECTED for x in (a, (a + b) // 2, b - 1)}
+    spots = {x for _, a, b in MODEL.protected for x in (a, (a + b) // 2, b - 1)}
     spots |= {i for i in range(0, 0x40000, 509) if not code[0] <= i < code[1]} | {code[0] - 1, code[1]}
     for i in sorted(spots):
-        if 0x804 <= i < 0x808:
+        if CALL <= i < CALL + 4:
             continue
         x = bytearray(good)
         x[i] ^= 0x10
@@ -149,7 +153,7 @@ def test_patcher():
         missed += not refuses(f98patch.check, STOCK, bytes(x), code)
     ok("patcher: the final check finds a changed byte anywhere outside our code", not missed, "%d places" % n)
     x = bytearray(good)
-    x[0x804:0x808] = f98patch.bl(0x804, 0x1000)
+    x[CALL:CALL + 4] = f98patch.bl(CALL, 0x1000)
     ok("patcher: the final check wants the call to lead to our code", refuses(f98patch.check, STOCK, bytes(x), code))
     elf = ELF["square"]
     at = elf.find((0x19400).to_bytes(4, "little") * 2)  # virtual and physical address of the code
@@ -463,7 +467,7 @@ def test_slow_flash():
 def limits(what, r):
     y = elf_symbols(MAIN)
     top = y["stack_top"]
-    used, stock = top - min(x[3] for x in r), 0x20002D90 - min(x[4] for x in r)
+    used, stock = top - min(x[3] for x in r), RAM_END - min(x[4] for x in r)
     ok("%s: our stack stays under half" % what, used <= (top - y["stack_bottom"]) // 2, "%d of %d bytes" % (used, top - y["stack_bottom"]))
     ok("%s: the stock stack stays under 3/4" % what, stock <= 768, "%d of 1024 bytes" % stock)
     ok("%s: only the expected stock variables are written" % what, all(set(x[6]) <= MAY_WRITE | set(HEAP) for x in r),
@@ -641,6 +645,36 @@ def test_knob_menu():
             b.run(12)
     b.run(1500)
     ok("knob with bouncing contacts: no click lost or doubled", volumes(b, t) == (20, 0), str(volumes(b, t)))
+
+
+def test_knob_rest():
+    """The knob may rest with both contacts alike or, as far as we know the first F98 Pro, with them different."""
+    if not emu.is_first():
+        return
+    for rest in (0, 1, 2, 3):
+        b = board(MAIN)
+        knob = C.c_uint8.in_dll(b.lib, "knob")
+        knob.value = rest
+        b.run(11000)
+        ring, at, got = (0, 1, 3, 2), (0, 1, 3, 2).index(rest), []
+        for way, n in ((1, 7), (-1, 5), (1, 1), (-1, 3)):
+            t = b.ms
+            for _ in range(n):
+                for _ in range(2):
+                    at = (at + way) % 4
+                    knob.value = ring[at]
+                    b.run(9)
+                b.run(30)
+            b.run(900)
+            got.append(volumes(b, t) == ((n, 0) if way > 0 else (0, n)))
+        at = (at + 1) % 4
+        knob.value = ring[at]          # half a click and back
+        b.run(20)
+        at = (at - 1) % 4
+        knob.value = ring[at]
+        t = b.ms
+        b.run(900)
+        ok("knob resting at %d: every click counts once, half a click never" % rest, all(got) and volumes(b, t) == (0, 0), str(got))
 
 
 def open_time(b, until):
@@ -856,12 +890,12 @@ def test_auto_small_ram():
 
 
 def strays(b):
-    return {i for i, x in enumerate((C.c_uint8 * 0x2D90).in_dll(b.lib, "stray_map")) if x}
+    return {emu.unplace(i) for i, x in enumerate((C.c_uint8 * 0x2D90).in_dll(b.lib, "stray_map")) if x}
 
 
 def touched(b):
     t = (C.c_uint8 * 32768).in_dll(b.lib, "touched")
-    return {i for i, x in enumerate(t) if x & 1}, {i for i, x in enumerate(t) if x & 2}
+    return {emu.unplace(i) for i, x in enumerate(t) if x & 1}, {emu.unplace(i) for i, x in enumerate(t) if x & 2}
 
 
 def test_asleep():
@@ -880,8 +914,9 @@ def test_asleep():
         ok("%s asleep: never leaves the stock stack" % name, b.get("sp_low_patch") == 0x20008000)
         q = board("stock")
         everyday(q)
-        deep, was, own = (0x20002D90 - x for x in (b.get("sp_low_stock"), q.get("sp_low_stock"), b.get("sp_patch_on_stock")))
-        ok("%s asleep: the stock stack gets no deeper" % name, deep <= was and own < was, "%d of 1024 bytes, stock alone %d, ours at most %d" % (deep, was, own))
+        deep, was, own = (RAM_END - x for x in (b.get("sp_low_stock"), q.get("sp_low_stock"), b.get("sp_patch_on_stock")))
+        spare = 32 if emu.is_first() else 0  # its own deepest call is a little shallower; 1024 bytes are there
+        ok("%s asleep: the stock stack gets no deeper" % name, deep <= was + spare and own < was, "%d of 1024 bytes, stock alone %d, ours at most %d" % (deep, was, own))
     # the stock firmware itself never uses the heap: fill it after start-up, and look later
     b = board("stock")
     b.run(400)
@@ -891,8 +926,10 @@ def test_asleep():
     b.feature(bytes(64))
     b.run(200)
     ok("stock: never touches its heap after start-up", all(b.ram[i] == 0xA5 for i in HEAP))
-    n = [i for i in range(0, 0x19400, 4) if 0x20002790 <= int.from_bytes(STOCK[i:i + 4], "little") < 0x20002990]
-    ok("stock: no address of the heap is in its code, except where the start code sets it up", n == [0x131AC], " ".join("%x" % x for x in n))
+    low = 0x20000000 + emu.place(0x2790)
+    n = [i for i in range(0, 0x19400, 4) if low <= int.from_bytes(STOCK[i:i + 4], "little") < low + 0x200]
+    ok("stock: no address of the heap is in its code, except where the start code sets it up", n == ([0x7FAC, 0x117C4] if emu.is_first() else [0x131AC])  # 117C4 is two instructions, not an address
+      , " ".join("%x" % x for x in n))
 
 
 def small_ram(size):
@@ -1043,7 +1080,7 @@ def test_failures():
 
 def elf_symbols(v):
     r = subprocess.run(["llvm-nm", os.path.join(OUT, "build", v + ".elf")], capture_output=True, text=True, check=True)
-    return {x.split()[2]: int(x.split()[0], 16) for x in r.stdout.splitlines() if len(x.split()) == 3}
+    return {x.split()[2]: emu.symbol(int(x.split()[0], 16)) for x in r.stdout.splitlines() if len(x.split()) == 3}
 
 
 def test_typing_speed():
