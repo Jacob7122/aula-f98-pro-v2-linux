@@ -33,7 +33,7 @@ lsusb -v -d 0c45:800a 2>/dev/null | grep bcdDevice
 | --- | --- | --- |
 | `AULA-F98Pro V2` | 1.01 | follow the steps below |
 | `AULA-F98Pro`, nothing after it | 1.07 | read [The first F98 Pro](#the-first-f98-pro-experimental) |
-| `AULA-F98Pro`, nothing after it | 1.25 | F98 OS does not run on it; read [Firmware 1.25](#firmware-125-very-risky) |
+| `AULA-F98Pro`, nothing after it | 1.25 | experimental, no way back; read [Firmware 1.25](#firmware-125-very-risky) |
 | `AULA-F98Pro V3`, or anything else | any | not supported, stop here |
 
 A known name with another version number is not supported either.
@@ -139,7 +139,8 @@ firmware/flash.sh --first rescue
 
 ### Firmware 1.25 (VERY RISKY)
 
-F98 OS needs firmware 1.07. `downgrade` replaces 1.25 by AULA's own 1.07. **We advise against it:**
+F98 OS is built on firmware 1.07. On a keyboard with 1.25, `flash` replaces 1.25 by 1.07 with F98 OS in one
+go, and `downgrade` by AULA's own 1.07 without F98 OS. **We advise against both:**
 
 - **There is no way back.** We have no copy of 1.25, and it cannot be read out of your keyboard.
 - **Nobody has tried it.** A keyboard sold with 1.25 may have other parts inside. Then 1.07 can leave keys,
@@ -152,9 +153,11 @@ First ask AULA for the 1.25 updater and keep it. If you still want to go on:
 firmware/flash.sh --first prepare
 firmware/flash.sh --first check        # writes nothing; go on only after GO ON
 firmware/flash.sh --first downgrade    # writes AULA's 1.07
+firmware/flash.sh --first flash        # writes 1.07 with F98 OS
 ```
 
-Then test keys, knob, screen, lights and wireless. Only if all of them work, go on with `flash`. If it broke
+`flash` also works without `downgrade`. With it, you can test keys, knob, screen, lights and wireless on
+AULA's 1.07 first, and leave F98 OS out if something does not work. If it broke
 off, use `--first rescue`.
 
 **Please tell us how it went**, good or bad, on the

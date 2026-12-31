@@ -135,7 +135,7 @@ def pick(newer=False, **roots):
         raise Problem(f"{len(found)} keyboards with the ID {STOCK_ID} found. Unplug all but the F98 Pro.")
     board = found[0]
     if not newer and (board.product, board.version) == NEWER:
-        raise Problem("This first F98 Pro has firmware 1.25, and F98 OS needs 1.07. See \"Firmware 1.25\" in INSTALL.md.")
+        raise Problem("This first F98 Pro has firmware 1.25, which needs --from-125 (flash.sh --first adds it). See \"Firmware 1.25\" in INSTALL.md.")
     if not is_ours(board, newer):
         raise Problem(f'This is "{board.product}", version {board.version or "?"}, not "{PRODUCT}", version '
                       f'{VERSION}, or "{FIRST}", version {FIRST_VERSION}. Many models share the ID.')

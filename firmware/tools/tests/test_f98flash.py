@@ -123,7 +123,7 @@ class Board(base.Fake):
             self.plug(usb_id=dv.BOOT_ID, product="")
         elif bytes(self.memory) in self.good:
             self.state = "app"
-            if bytes(self.memory) == FIRST:
+            if bytes(self.memory) in (FIRST, FIRST_PATCHED):
                 self.names["version"] = "0107"
             self.plug()
         else:
@@ -886,7 +886,11 @@ class FirstVersion(Case):
         self.refused(newer(), "first")
         self.assertIn("firmware 1.25", self.text)
         self.refused(newer(), "first", str(self.root / "first-patched"))
-        self.refused(newer(), "first", "--from-125", str(self.root / "first-patched"))
+        f = newer()
+        self.assertEqual(self.go(f, "first", "--from-125", str(self.root / "first-patched")), 0)
+        self.written(f, FIRST_PATCHED)
+        self.assertIn("NO WAY BACK FIRST PATCHED", self.text)
+        self.refused(newer(), "first", "--from-125", "--rescue")
         self.refused(newer(), "first", "--from-125", "--plan")
         self.refused(newer(), "stock", "--from-125")
         self.refused(newer(product="AULA-F98Pro V3"), "first", "--from-125")

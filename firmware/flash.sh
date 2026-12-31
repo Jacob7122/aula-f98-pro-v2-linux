@@ -38,8 +38,8 @@ Usage: firmware/flash.sh STEP            for the F98 Pro V2
   check                 ask the keyboard's chip who it is; writes nothing
   flash                 write F98 OS to the keyboard
   restore               write AULA's original firmware back
-  downgrade             only with --first: replace AULA's firmware 1.25 by 1.07, which F98 OS
-                        needs. There is no way back to 1.25
+  downgrade             only with --first: replace AULA's firmware 1.25 by AULA's 1.07, without
+                        F98 OS. There is no way back to 1.25
   rescue                the same for a keyboard stuck after a broken-off flash
 
 Files are kept in $WORK
@@ -63,6 +63,16 @@ right_keyboard() {
         echo "Nothing was prepared." >&2
         exit 1
     done
+}
+
+# A first F98 Pro with AULA's firmware 1.25. The flash tool checks this again.
+has_125() {
+    [ "$MODEL" = first ] || return 1
+    for d in /sys/bus/usb/devices/*; do
+        [ "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" = 0c45:800a ] || continue
+        [ "$(cat "$d/product" 2>/dev/null)/$(cat "$d/bcdDevice" 2>/dev/null)" != "$PRODUCT/0125" ] || return 0
+    done
+    return 1
 }
 
 [ "$(id -u)" -ne 0 ] || { echo "Run this as your normal user. It calls sudo where needed." >&2; exit 1; }
@@ -105,7 +115,11 @@ flash)
         echo "emulator. It could break the keyboard for good."
         echo
     fi
-    root "$HERE/tools/f98flash.py" --official "$STOCK" "$NEW"
+    if has_125; then
+        root "$HERE/tools/f98flash.py" --official "$STOCK" "$NEW" --from-125
+    else
+        root "$HERE/tools/f98flash.py" --official "$STOCK" "$NEW"
+    fi
     ;;
 restore)
     need "$STOCK"

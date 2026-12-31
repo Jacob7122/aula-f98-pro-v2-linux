@@ -861,7 +861,7 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
     parser.add_argument("image", nargs="?", help="an image made by f98patch.py; without it the official one is written")
     parser.add_argument("--rescue", action="store_true", help="the keyboard waits in its bootloader; official image only")
     parser.add_argument("--from-125", action="store_true",
-                        help="put the official 1.07 on a first F98 Pro that has 1.25; there is no way back")
+                        help="write to a first F98 Pro that has 1.25, which is replaced by 1.07; there is no way back")
     parser.add_argument("--plan", action="store_true", help="show everything, open and send nothing")
     args = parser.parse_args(argv)
     lock, say = None, None
@@ -869,8 +869,8 @@ def main(argv=None, ask=input, now=time.monotonic, sleep=time.sleep, ioctl=fcntl
         if args.rescue and args.image:
             raise Problem("--rescue writes only the official image.")
         stock = official(load(args.official))
-        if args.from_125 and (args.image or args.rescue or stock.product != dv.FIRST):
-            raise Problem("--from-125 writes only the official image of the first F98 Pro.")
+        if args.from_125 and (args.rescue or stock.product != dv.FIRST):
+            raise Problem("--from-125 is only for the first F98 Pro, and not for --rescue.")
         image = patched(load(args.image), stock) if args.image else stock
         word = f"RESCUE {image.sum:04X}" if args.rescue else \
             f"PATCHED {image.sha[:8].upper()}" if args.image else f"OFFICIAL {image.sum:04X}"
